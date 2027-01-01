@@ -202,3 +202,5 @@ Hãy tự kiểm lại câu trả lời, và không đưa lên mạng mã nguồ
 ## Giấy phép và đóng góp
 
 [Apache-2.0](LICENSE): ai cũng được dùng, sửa và bán, kể cả công ty; người đóng góp trao luôn quyền bằng sáng chế đi kèm mã của họ. Cách tham gia: [CONTRIBUTING.md](CONTRIBUTING.md). Chi tiết đầy đủ về tùy chọn, giới hạn và kế hoạch nằm trong [README tiếng Anh](README.md).
+
+Lỗi bảo mật của chính stalecopy: [báo kín tại đây](https://github.com/Phuc1/stalecopy/security/advisories/new), đừng mở issue công khai.

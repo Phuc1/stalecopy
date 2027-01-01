@@ -306,4 +306,6 @@ stalecopy is for the case in between: any fix commit, several languages, one sma
 
 [Apache-2.0](LICENSE): everybody may use, change and sell it, also companies, and contributors give a patent license with their code. Help is welcome, above all from people who know C, .NET, Java or a library in the list: [CONTRIBUTING.md](CONTRIBUTING.md).
 
+A security problem in stalecopy itself: [report it privately](https://github.com/Phuc1/stalecopy/security/advisories/new), not as an issue.
+
 Maintainer: [Phuc1](https://github.com/Phuc1). Written with the help of an AI assistant (Claude).
