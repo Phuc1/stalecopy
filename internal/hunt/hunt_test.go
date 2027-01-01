@@ -35,6 +35,14 @@ func program(unsigned string) []byte {
 	return b
 }
 
+// cut is a program whose signature table lies behind the end of the file.
+func cut(text string) string {
+	b := program(wide(text))
+	binary.LittleEndian.PutUint32(b[64+24+112+32:], 5000)
+	binary.LittleEndian.PutUint32(b[64+24+112+36:], 100)
+	return string(b)
+}
+
 func wide(s string) string {
 	var o []byte
 	for _, c := range []byte(s) {
@@ -138,6 +146,8 @@ func TestOneFile(t *testing.T) {
 		{"plain dll", "app/bin/Mine.dll", string(program("")), ""},
 		{"signature fits", "app/bin/A.dll", string(signed(t)), ""},
 		{"signature broken", "app/bin/A.dll", string(changed), "HIGH hunt-signature-broken"},
+		{"signature cut off", "app/bin/A.exe", cut(""), "LOW hunt-signature-destroyed"},
+		{"signature of Microsoft cut off", "app/bin/A.dll", cut("CompanyName\x00\x00Microsoft Corporation"), "MEDIUM hunt-signature-destroyed"},
 		{"elf in tmp", "var/tmp/.x/kw", "\x7fELF" + noise(100), "MEDIUM hunt-program-in-open-folder"},
 		{"task", "Windows/System32/Tasks/Upd", `<Task><Principals><UserId>S-1-5-18</UserId></Principals><Exec><Command>C:\Windows\assembly\WmiPrvSE.exe</Command></Exec></Task>`, "HIGH hunt-scheduled-job"},
 		{"normal task", "Windows/System32/Tasks/Ok", `<Task><UserId>S-1-5-18</UserId><Exec><Command>C:\Program Files\Backup\b.exe</Command></Exec></Task>`, ""},

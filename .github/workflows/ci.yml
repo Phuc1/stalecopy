@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           case "$RUNNER_OS" in
             Windows) dirs=("C:/Program Files/PowerShell" "C:/Program Files/Git");;
-            Linux) dirs=(/usr/share/dotnet /etc);;
+            Linux) dirs=(/usr/share/dotnet/shared /etc);;
             *) dirs=(/usr/local);;
           esac
           for d in "${dirs[@]}"; do

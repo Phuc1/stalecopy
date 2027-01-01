@@ -60,6 +60,10 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 	if err != nil {
 		h.skip(rel + ": signature not readable: " + err.Error())
 	}
+	left := state == Leftover
+	if left {
+		state = Unsigned
+	}
 	where := ""
 	switch {
 	case uploadDir.MatchString("/" + rel):
@@ -75,6 +79,10 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 		return
 	}
 	if state == Unsigned && !strings.Contains(full, "/windows/") && claimsMicrosoft(x) {
+		if left {
+			h.addFile("hunt-signature-destroyed", issue.Medium, rel, 0, "names Microsoft as its maker, but its signature was destroyed by a later change", programFix+". Put the original file back")
+			return
+		}
 		h.mu.Lock()
 		h.unsigned = append(h.unsigned, rel)
 		h.mu.Unlock()
@@ -92,6 +100,9 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 			h.addFile("hunt-packed-program", issue.Medium, rel, 0, "its code is packed or encrypted and it has no signature", programFix)
 			return
 		}
+	}
+	if left {
+		h.addFile("hunt-signature-destroyed", issue.Low, rel, 0, "was changed after it was signed, Windows now treats it as not signed. Some installers do this, for example to git-bash.exe of Git for Windows", programFix)
 	}
 }
 
@@ -126,6 +137,9 @@ const (
 	Fits
 	Changed
 	Unknown
+	// Leftover: the signature table points outside the file. Windows calls
+	// such a file not signed.
+	Leftover
 )
 
 type spcContent struct {
@@ -163,7 +177,7 @@ func Authenticode(f io.ReaderAt, size int64) (Signature, error) {
 		return Unsigned, nil
 	}
 	if certLen < 9 || certLen > 64<<20 || certOff+certLen > size || certOff < dirAt+8 {
-		return Changed, nil // the table points nowhere: the file was cut or rebuilt
+		return Leftover, nil // the file was cut or rebuilt after it was signed
 	}
 	blob := make([]byte, certLen)
 	if _, err := f.ReadAt(blob, certOff); err != nil && !errors.Is(err, io.EOF) {
