@@ -33,7 +33,7 @@ It moves only files from a report of `hunt` or `compare`, only after a yes for e
 - `hunt` on 55 public projects (43 applications and libraries, 12 server programs, among them WordPress, Moodle, Nextcloud, Joomla, phpMyAdmin): 1 finding of medium or higher, a test picture of GLPI that really contains PHP.
 - A real signed Windows program of 80 MB: no finding. The same program with one changed bit: `hunt-signature-broken`.
 - On every change, GitHub's Windows machine compares the result with `Get-AuthenticodeSignature` for 1,546 programs of PowerShell 7 and Git: the same answer for all of them. It taught us one thing: `git-bash.exe` of Git for Windows was changed after it was signed, Windows calls it not signed. Such files get the separate LOW rule `hunt-signature-destroyed`, or MEDIUM when they name Microsoft as their maker.
-- Time: 53,298 files (6.3 GB) in 3.6 seconds on 4 cores once the disk has them in memory. The first run needs as long as the disk needs to read them (5 minutes on that machine).
+- Time: 53,298 files (6.3 GB) in 3.6 seconds on 2 cores once the disk has them in memory. The first run needs as long as the disk needs to read them (5 minutes on that machine).
 - Changed Debian files: same result as `dpkg --verify` for the three packages that were compared.
 - A sign-in log with 42,923 lines: 0.5 seconds.
 
