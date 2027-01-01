@@ -22,7 +22,8 @@ var version = "dev"
 
 const usage = `stalecopy finds code that misses a known security fix. It only reads.
 
-  stalecopy pull  [-sigs DIR] ID...|@FILE   download the fix commits of CVE/GHSA/OSV ids
+  stalecopy pull  [-sigs DIR] ID...|@FILE   download the fix commits of CVE/GHSA/OSV ids,
+                                            or exactly one with ID=owner/repo@commit
   stalecopy tree  [-sigs DIR] [PATH]        find copied source code without these fixes
   stalecopy deps  [PATH]                    check lock files and installed Python packages with osv.dev
   stalecopy host  [-root DIR]               check the operating system packages with osv.dev

@@ -53,7 +53,7 @@ Exit code 0: nothing found. 1: something found. 2: error, the answer is not comp
 - **A finding is not yet a vulnerability.** The code may be unused or not compiled. Check that it can be reached before you report anything.
 - Lines are compared after comments and white space are removed. Renamed variables or a different line wrap end in `REVIEW` or in nothing.
 - Very small fixes with no distinctive line around them cannot be searched for. They are named under `NOT CHECKED`.
-- `pull` needs a fix commit on GitHub in the OSV record.
+- `pull CVE-...` needs a link to the fix commit in the OSV record, and many records have none or name a release commit. Then give it yourself: `pull CVE-2021-3520=lz4/lz4@8301a21773ef61656225e264f4f06ae14462bca7`. The built-in watch list does this.
 - `host` has no data for Windows and macOS. It prints the version and says so. RPM systems other than Rocky and AlmaLinux are not mapped yet.
 - Measured results, also the weak points: [docs/VALIDATION.md](docs/VALIDATION.md).
 

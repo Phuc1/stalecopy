@@ -351,8 +351,9 @@ var (
 // Commit is a fix commit on GitHub.
 type Commit struct{ Owner, Repo, SHA string }
 
-// Commits lists the fix commits that a record names. Only links that are
-// marked as fixes, or plain links to a commit, are used.
+// Commits lists the fix commits that a record names. Links to a commit come
+// first. The "fixed" points of a Git range are only used when there is no such
+// link: they are often release commits, also of other projects.
 func (v *Vuln) Commits() []Commit {
 	seen := map[string]bool{}
 	var out []Commit
@@ -371,6 +372,9 @@ func (v *Vuln) Commits() []Commit {
 			add(m[1], m[2], m[3])
 		}
 	}
+	if len(out) > 0 {
+		return out
+	}
 	for _, a := range v.Affected {
 		for _, r := range a.Ranges {
 			m := repoRe.FindStringSubmatch(r.Repo)
@@ -387,15 +391,28 @@ func (v *Vuln) Commits() []Commit {
 	return out
 }
 
-// Pull stores the fix commits of one vulnerability as patch files.
-func (c *Client) Pull(ctx context.Context, id, dir string, limit int) (files, warn []string, err error) {
-	v, err := c.Get(ctx, id)
-	if err != nil {
-		return nil, nil, err
+var pinRe = regexp.MustCompile(`^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})@([0-9a-f]{40})$`)
+
+// Pull stores the fix commits of one vulnerability as patch files. The form
+// ID=owner/repo@commit names the commit directly and does not ask OSV.
+func (c *Client) Pull(ctx context.Context, arg, dir string, limit int) (files, warn []string, err error) {
+	id, pin, pinned := strings.Cut(arg, "=")
+	var cs []Commit
+	if pinned {
+		m := pinRe.FindStringSubmatch(pin)
+		if m == nil || !idRe.MatchString(id) || m[2] == "." || m[2] == ".." {
+			return nil, nil, fmt.Errorf("%q: want ID=owner/repo@<40 digit commit>", arg)
+		}
+		cs = []Commit{{m[1], m[2], m[3]}}
+	} else {
+		v, err := c.Get(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		cs = v.Commits()
 	}
-	cs := v.Commits()
 	if len(cs) == 0 {
-		return nil, nil, fmt.Errorf("%s: the OSV record names no GitHub fix commit; add a patch by hand", id)
+		return nil, nil, fmt.Errorf("%s: the OSV record names no GitHub fix commit; use %s=owner/repo@commit", id, id)
 	}
 	for _, k := range cs {
 		name := fmt.Sprintf("%s__%s_%s__%.12s.patch", strings.ReplaceAll(id, ":", "-"), k.Owner, k.Repo, k.SHA)

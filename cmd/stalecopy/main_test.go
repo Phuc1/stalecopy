@@ -41,7 +41,7 @@ func fake(t *testing.T, fail *bool) *osv.Client {
 	mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {
 		switch id := r.PathValue("id"); id {
 		case "CVE-2000-0001":
-			fmt.Fprintf(w, `{"id":%q,"references":[{"type":"WEB","url":"https://github.com/o/r/commit/%s"},{"type":"WEB","url":"https://github.com/../x/commit/%s"},{"type":"WEB","url":"https://evil.example/o/r/commit/%s"}],"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/o/r","events":[{"introduced":"0"},{"fixed":%q}]}]}]}`, id, sha, sha, sha, sha)
+			fmt.Fprintf(w, `{"id":%q,"references":[{"type":"WEB","url":"https://github.com/o/r/commit/%s"},{"type":"WEB","url":"https://github.com/../x/commit/%s"},{"type":"WEB","url":"https://evil.example/o/r/commit/%s"}],"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/o/r","events":[{"introduced":"0"},{"fixed":%q},{"fixed":"ffffffffffffffffffffffffffffffffffffffff"}]}]}]}`, id, sha, sha, sha, sha)
 		case "CVE-2000-0002":
 			fmt.Fprintf(w, `{"id":%q}`, id)
 		case "GHSA-aaaa-bbbb-cccc":
@@ -120,6 +120,11 @@ func TestEndToEnd(t *testing.T) {
 	run(2, "pull", "-sigs", sigs, "CVE-2000-0002") // the record names no commit
 	run(2, "pull", "-sigs", sigs, "../../etc/passwd")
 	run(2, "pull", "-sigs", sigs)
+	pinned := filepath.Join(dir, "pinned")
+	run(0, "pull", "-sigs", pinned, "CVE-2000-0002=o/r@"+sha)
+	run(0, "tree", "-sigs", pinned, src)
+	run(2, "pull", "-sigs", pinned, "CVE-2000-0002=o/../r@"+sha)
+	run(2, "pull", "-sigs", pinned, "CVE-2000-0002=o/r@main")
 
 	put("buf.c", oldCode)
 	if s := run(1, "tree", "-sigs", sigs, src); !strings.Contains(s, "MISSING_FIX") || !strings.Contains(s, "buf.c:") {
