@@ -243,7 +243,7 @@ func (c *Client) fill(ctx context.Context, need map[string]*Vuln) error {
 		first error
 		ch    = make(chan string)
 	)
-	for range 8 {
+	for range 24 {
 		wg.Go(func() {
 			for id := range ch {
 				v, err := c.Get(ctx, id)
