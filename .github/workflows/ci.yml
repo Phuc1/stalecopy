@@ -54,13 +54,16 @@ jobs:
         shell: pwsh
         run: |
           $bad = 0
+          $exe = "$env:RUNNER_TEMP/sc.exe"
+          Copy-Item "$env:RUNNER_TEMP/stalecopy" $exe
           foreach ($d in 'C:/Program Files/PowerShell', 'C:/Program Files/Git') {
-            & "$env:RUNNER_TEMP/stalecopy" hunt -fail-on never -format json -o r.json $d
+            & $exe hunt -fail-on never -format json -o r.json $d
+            if ($LASTEXITCODE -ne 0) { throw "hunt ended with $LASTEXITCODE" }
             $ours = @((Get-Content r.json -Raw | ConvertFrom-Json).issues | Where-Object rule -eq 'hunt-signature-broken' | ForEach-Object { $_.file })
             $all = @(Get-ChildItem $d -Recurse -File -Include *.exe, *.dll)
             $theirs = @($all | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -eq 'HashMismatch' } | ForEach-Object { [IO.Path]::GetRelativePath($d, $_.FullName).Replace('\', '/') })
             Write-Output "$d : $($all.Count) programs, changed after signing: ours [$($ours -join ', ')], Windows [$($theirs -join ', ')]"
-            if (Compare-Object $ours $theirs) { $bad = 1 }
+            if ((($ours | Sort-Object) -join '|') -ne (($theirs | Sort-Object) -join '|')) { $bad = 1 }
           }
           exit $bad
       - name: Find an old copy, fix it as the report says, scan again
