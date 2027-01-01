@@ -26,7 +26,7 @@ func program(unsigned string) []byte {
 	binary.LittleEndian.PutUint16(b[68+16:], 240) // optional header
 	binary.LittleEndian.PutUint16(b[88:], 0x20b)
 	binary.LittleEndian.PutUint32(b[88+108:], 16) // directories
-	binary.LittleEndian.PutUint16(b[70:], 1) // one section, for resources
+	binary.LittleEndian.PutUint16(b[70:], 1)      // one section, for resources
 	copy(b[88+240:], ".rsrc")
 	binary.LittleEndian.PutUint32(b[88+240+8:], 400)
 	binary.LittleEndian.PutUint32(b[88+240+16:], 400)

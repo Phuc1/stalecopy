@@ -113,7 +113,7 @@ func claimsMicrosoft(x *pe.File) bool {
 		return o
 	}
 	i := bytes.Index(b, wide("CompanyName"))
-	return i > 0 && bytes.Contains(b[i:min(len(b), i+80)], wide("Microsoft"))
+	return i >= 0 && bytes.Contains(b[i:min(len(b), i+80)], wide("Microsoft"))
 }
 
 // Signature tells what the embedded signature says about the content.
