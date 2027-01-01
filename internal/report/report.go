@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -44,6 +45,30 @@ func clean(s string) string {
 	return strings.ReplaceAll(s, "::", ": :")
 }
 
+var (
+	patchName = regexp.MustCompile(`^.+?__([A-Za-z0-9-]+)_([A-Za-z0-9._-]+)__([0-9a-f]{12})\.patch$`)
+	safePath  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+-]*$`)
+)
+
+// howToFix names the fix commit and, when the copy has the folder layout of the
+// original, the command that applies it. File names come from an untrusted tree,
+// so a command is only printed for plain names.
+func howToFix(r match.Result) (link, cmd string) {
+	m := patchName.FindStringSubmatch(r.Patch)
+	if m == nil {
+		return "", ""
+	}
+	link = "https://github.com/" + m[1] + "/" + m[2] + "/commit/" + m[3] + ".patch"
+	dir, ok := strings.CutSuffix(r.File, r.Upstream)
+	if !ok || !safePath.MatchString(r.File) || strings.Contains(r.File, "..") || (dir != "" && !strings.HasSuffix(dir, "/")) {
+		return link, ""
+	}
+	if dir = strings.TrimSuffix(dir, "/"); dir != "" {
+		dir = " --directory=" + dir
+	}
+	return link, "git apply" + dir + " --include=" + r.File + " fix.patch"
+}
+
 // Text prints a table for people.
 func Text(w io.Writer, d *Doc, all bool) {
 	fixed, old, shown := 0, 0, 0
@@ -64,6 +89,15 @@ func Text(w io.Writer, d *Doc, all bool) {
 		}
 		fmt.Fprintf(w, "%-12s %-18s %s\n%14s%d of %d hunks without the fix, %d fixed, %d changed by others; patch %s\n",
 			r.Verdict, clean(r.ID), clean(loc), "", r.MissingHunks, r.TotalHunks, r.FixedHunks, r.ReviewHunks, clean(r.Patch))
+		if r.Verdict == match.Fixed {
+			continue
+		}
+		if link, cmd := howToFix(r); link != "" {
+			fmt.Fprintf(w, "%14sfix: update the library, or save %s as fix.patch\n", "", link)
+			if cmd != "" && r.Verdict != match.Review {
+				fmt.Fprintf(w, "%14s     and run: %s\n", "", cmd)
+			}
+		}
 	}
 	for _, f := range d.Findings {
 		shown++

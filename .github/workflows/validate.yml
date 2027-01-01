@@ -25,6 +25,9 @@ jobs:
         shell: bash
       - run: scripts/calibrate.sh "$RUNNER_TEMP/cal" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: Fixes that the list does not have yet
+        run: scripts/new-fixes.sh "$RUNNER_TEMP/cal" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

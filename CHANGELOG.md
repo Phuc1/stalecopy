@@ -2,6 +2,14 @@
 
 Every version names what changed. Images carry the full version as their only tag; Docker Hub keeps the newest 3.
 
+## 0.4.0 (2027-01-01)
+
+- The report says how to fix: the link to the fix commit and the `git apply` command for your folder.
+- README rewritten: what it scans and why, separate steps for Windows, macOS and Linux, how to fix, new vulnerabilities, CPU and memory, AI. Also in Vietnamese.
+- New: how the matching works, how to contribute, issue forms.
+- The release downloads each program again and runs it on Linux, Windows and macOS.
+- A weekly job lists fixes that the built-in list does not have yet.
+
 ## 0.3.0 (2027-01-01)
 
 - One command is enough: `docker run --rm -v "${PWD}:/src:ro" dphphuc/stalecopy:0.3.0`. The list of fixes is part of the program and the fix commits are downloaded on first use.

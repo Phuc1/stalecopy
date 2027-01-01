@@ -28,10 +28,12 @@ jobs:
           set -euo pipefail
           v=${GITHUB_REF_NAME#v}
           grep -qF "dphphuc/stalecopy:$v}" compose.yaml
-          grep -qF "dphphuc/stalecopy:$v" README.md
-          if grep -oE 'dphphuc/stalecopy:[0-9][0-9.]*[0-9]' README.md | grep -vxF "dphphuc/stalecopy:$v"; then
-            echo "README.md names another version"; exit 1
-          fi
+          for f in README.md README.vi.md; do
+            grep -qF "dphphuc/stalecopy:$v" "$f"
+            if grep -oE '(stalecopy:|download/v|stalecopy@v)[0-9]+[.][0-9]+[.][0-9]+' "$f" | grep -vE "[:v]${v//./[.]}\$"; then
+              echo "$f names another version"; exit 1
+            fi
+          done
           awk -v v="$v" '/^## /{p=($2==v)} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
       - run: go vet ./... && go test ./...
@@ -53,8 +55,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  docker-hub:
+  # The published program, downloaded and run like in the README.
+  programs:
     needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, file: stalecopy_linux_amd64}
+          - {os: ubuntu-24.04-arm, file: stalecopy_linux_arm64}
+          - {os: windows-latest, file: stalecopy_windows_amd64.exe}
+          - {os: macos-latest, file: stalecopy_darwin_arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          mkdir got && cd got
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p "$FILE" -p SHA256SUMS
+          want=$(awk -v f="$FILE" '$2==f || $2=="*"f {print $1}' SHA256SUMS)
+          have=$( (sha256sum "$FILE" 2> /dev/null || shasum -a 256 "$FILE") | awk '{print $1}' | tr -d '\\')
+          test -n "$want" && test "$want" = "$have"
+          chmod +x "$FILE"
+          cd .. && scripts/test-program.sh "got/$FILE" "$GITHUB_REF_NAME"
+
+  docker-hub:
+    needs: [binaries, programs]
     if: vars.DOCKERHUB_USERNAME != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -33,6 +33,9 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/stalecopy" ./cmd/stalecopy
           "$RUNNER_TEMP/stalecopy" host -fail-on never | tail -n 12
+      - name: Find an old copy, fix it as the report says, scan again
+        shell: bash
+        run: scripts/test-program.sh "$RUNNER_TEMP/stalecopy"
 
   lint:
     runs-on: ubuntu-latest

@@ -1,0 +1,18 @@
+name: Wrong answer
+description: A false alarm, or a copy that was not found
+body:
+  - type: markdown
+    attributes:
+      value: "Do not post a vulnerability here that is not public yet. Use the security channel of that project."
+  - type: dropdown
+    id: kind
+    attributes: {label: "What is wrong?", options: [False alarm, Missed copy, Crash or error, Something else]}
+    validations: {required: true}
+  - type: input
+    id: where
+    attributes: {label: "Project, commit and file", placeholder: "github.com/owner/repo, commit, path:line"}
+    validations: {required: true}
+  - type: textarea
+    id: out
+    attributes: {label: Output of stalecopy and the version, render: text}
+    validations: {required: true}

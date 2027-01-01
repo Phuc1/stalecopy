@@ -1,89 +1,175 @@
 # stalecopy
 
-Finds **code that misses a known security fix**, above all copied source code that other scanners do not see, and a few settings that open a hole: nginx, HAProxy, AI servers, a site behind Cloudflare.
+**Finds old, unpatched code inside your project, tells you which fix is missing, and how to apply it.**
 
-Projects often carry a copy of zlib, expat, libwebp, cJSON or `requests` in their own tree. No lock file names that copy, so most dependency scanners do not see it, and it stays old. stalecopy takes the fix commit of a CVE and looks for places where the old code is still there and the fix is not.
+[Tiếng Việt](README.vi.md) · [How it works](docs/HOW-IT-WORKS.md) · [Measured results](docs/VALIDATION.md) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
-```console
-$ docker run --rm -v "${PWD}:/src:ro" dphphuc/stalecopy:0.3.0
-MISSING_FIX  CVE-2022-37434     deps/zlib/inflate.c:767
-              1 of 1 hunks without the fix, 0 fixed, 0 changed by others; patch CVE-2022-37434__madler_zlib__eff308af425b.patch
+## What is the problem?
+
+Many projects copy a library into their own tree: zlib, libpng, stb, cJSON, Mbed TLS, DOMPurify. When the original gets a security fix, nobody updates the copy. No lock file names it, so most scanners do not see it, and attackers can read the public fix and look for programs that still have the hole.
+
+stalecopy takes the **fix commit** of a known vulnerability and looks for places where the old code is still there and the fix is not.
+
+## What does it scan, and what does it look for?
+
+You give it **a folder with source code or a published program**. It reads the files and never changes, runs or uploads them.
+
+| It reads | It looks for | Example of a finding |
+|---|---|---|
+| source files: C, C++, C#, Java, JavaScript, Python, Go, Rust, PHP, Ruby | copied code without one of 112 known fixes. The list today is mostly C, C++ and JavaScript, with a little Python and C#; for other languages add your own fixes | `MISSING_FIX CVE-2022-37434 deps/zlib/inflate.c:767` |
+| lock files and programs: npm, yarn, pnpm, Python, .NET, Maven, Gradle, jar, Go, Rust, PHP, Ruby | packages with a known vulnerability, and .NET versions without support | .NET 8.0.20 has CVE-2025-55315 |
+| nginx and HAProxy files | settings that open a hole | the client can forge its own address |
+| model files, MCP files, AI servers | files that run code when loaded, servers without a fixed version | `ai-pickle-runs-code model.pkl` |
+| your own domain behind Cloudflare (separate command) | a way around the firewall | the origin server answers directly |
+
+**Who is it for?** Developers and small teams who want to know what to update. Companies that ask "which of our 200 repositories still has this bug?". People who send upstream fixes to open source projects.
+
+**What it is not.** It is not a pentest tool: it attacks nothing and contains no exploits. It does not find unknown bugs. It does not change your files: it prints the fix, you decide. No finding does not mean secure.
+
+## Run it: choose your system
+
+There is **no port and no web page**. It is a command: it prints a report and ends. The first run downloads about 110 small fix commits from github.com, later runs reuse them.
+
+### Windows
+
+With Docker Desktop, in **PowerShell**:
+
+```powershell
+cd C:\work\my-project
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
 ```
 
-One static program for Linux, Windows and macOS. No dependencies. It only reads, and never runs anything from the tree it scans.
+Without Docker:
 
-## Run it with Docker
+```powershell
+Invoke-WebRequest https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_windows_amd64.exe -OutFile stalecopy.exe
+(Get-FileHash .\stalecopy.exe).Hash      # compare with SHA256SUMS on the release page
+.\stalecopy.exe scan C:\work\my-project
+echo $LASTEXITCODE
+```
 
-Go to the folder you want to check, then run **one line**. It is the same on Linux, macOS, WSL and in Windows PowerShell:
+In the old command prompt (cmd.exe) write `%cd%` instead of `${PWD}`. The program is not signed with a Windows certificate, so SmartScreen may ask, and company computers may block it. Then use Docker.
+
+### macOS
+
+With Docker Desktop, in **Terminal**:
 
 ```bash
-docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0
+cd ~/my-project
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
 ```
 
-In the old Windows command prompt (cmd.exe) write `%cd%` instead of `${PWD}`.
+Without Docker (Apple silicon; for Intel write `amd64`):
 
-What to expect:
+```bash
+curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_darwin_arm64
+shasum -a 256 stalecopy      # compare with SHA256SUMS on the release page
+chmod +x stalecopy
+./stalecopy scan ~/my-project ; echo "exit code $?"
+```
 
-- **There is no port and no web page.** It is a command: it prints the report and ends. In Docker Desktop the container is gone afterwards, that is normal.
-- Your folder is mounted read only (`:ro`). Nothing in it is changed or uploaded. Package names and versions go to osv.dev, file contents do not.
-- The first run downloads about 110 small fix commits from github.com. The volume `stalecopy-sigs` keeps them, so later runs are fast.
-- Exit code: `0` nothing found, `1` something found, `2` a part could not be checked. Show it with `echo $?` (bash) or `echo $LASTEXITCODE` (PowerShell).
+If you downloaded it with a browser, macOS blocks it because it is not notarized: `xattr -d com.apple.quarantine stalecopy`.
 
-| I want to | Put this after the image name |
+### Linux and WSL
+
+With Docker:
+
+```bash
+cd ~/my-project
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
+```
+
+Without Docker (for ARM write `arm64`):
+
+```bash
+curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_linux_amd64
+sha256sum stalecopy          # compare with SHA256SUMS on the release page
+chmod +x stalecopy
+./stalecopy scan ~/my-project ; echo "exit code $?"
+./stalecopy host             # also check the packages of this computer
+```
+
+### Commands
+
+Put one of these after the image name or after the program name:
+
+| Command | What it does | Network |
+|---|---|---|
+| `scan` | all four checks below in one report (the default in Docker) | github.com the first time, osv.dev |
+| `tree` | copied source code | github.com the first time |
+| `deps` | packages and .NET | osv.dev |
+| `config` | nginx and HAProxy | none |
+| `ai` | model files, MCP servers, AI servers | none |
+| `host` | packages of the computer: Debian, Ubuntu, Alpine, Rocky, AlmaLinux, and .NET runtimes | osv.dev |
+| `edge` | your own domain behind Cloudflare | your site |
+| `pull` | only download the fixes, for computers without network | github.com |
+
+Useful options: `-format json`, `-format sarif`, `-o FILE`, `-fail-on never`. They come before the path. `help` shows all.
+
+Exit code `0`: nothing found. `1`: something found. `2`: a part could not be checked, read `NOT CHECKED` in the report.
+
+## Found something. How do I fix it?
+
+```console
+MISSING_FIX  CVE-2022-37434     deps/zlib/inflate.c:767
+              fix: update the library, or save https://github.com/madler/zlib/commit/eff308af425b.patch as fix.patch
+                   and run: git apply --directory=deps/zlib --include=deps/zlib/inflate.c fix.patch
+```
+
+1. **Best:** replace the whole copy with the newest release of the library.
+2. **Quick:** save the link as `fix.patch` and run the printed command in your project. `git apply` refuses when the code is too different, it does not guess.
+3. Build, run your tests, and scan again. The line must be gone (`-all` shows it as `FIXED`).
+
+This was tried on real old copies: zlib inside libgit2 1.5.0 and cJSON inside civetweb.
+
+**A finding is not proof of an attack.** The code may be unused. Before you report something to another project, check that it is compiled and that an attacker can reach it.
+
+## What about new vulnerabilities?
+
+| Kind | When is it found? |
 |---|---|
-| check everything (the default) | `scan` |
-| only copied source code | `tree` |
-| only packages: npm, Python, .NET, Java, Go ... | `deps` |
-| only nginx and HAProxy files | `config` |
-| only model files, MCP servers, AI settings | `ai` |
-| a JSON report | `scan -format json > report.json` |
-| a report for GitHub code scanning | `scan -format sarif > report.sarif` |
-| never fail a build | `scan -fail-on never` |
-| see all options | `help` |
+| new vulnerability in a package (`deps`, `host`) | as soon as osv.dev has it: every run asks there |
+| new fix for a copied library (`tree`) | after it is in the list. Add it yourself the same day: `stalecopy pull -sigs fixes CVE-2027-12345`, then `stalecopy tree -sigs fixes .` |
+| the built-in list | a weekly job asks osv.dev for fixes that are missing; a person reads each one, tests it in both directions, and it ships with the next version |
+| a bug that nobody knows yet | never. Use fuzzing, code review and a pentest for that |
 
-More ways to run it:
+## Does my computer need to be strong? Do I need an AI API?
+
+No and no. It compares text, there is no model inside. Measured on 1 January 2027, 112 fixes, one CPU core:
+
+| Project | Source files | Time | Memory |
+|---|---|---|---|
+| raylib | 379 | 2.0 s | 39 MB |
+| Mastodon | 4,292 | 1.6 s | 18 MB |
+| FFmpeg | 4,914 | 2.0 s | 24 MB |
+| Godot (432 MB) | 9,257 | 5.3 s | 58 MB |
+
+Godot also passed in a container limited to 1 CPU and 256 MB. Limit it yourself with `--cpus 1 --memory 256m`.
+
+**AI is optional and helps after the scan**, with the question "can an attacker reach this code?". There is no API key in this tool, and it sends nothing to an AI service. Write a report with `-format json -o report.json` and give it to the assistant that you already use (Claude, ChatGPT, Gemini, or a coding agent that can read the repository):
+
+> Here is a stalecopy report. For each MISSING_FIX: is the file compiled in this project, which input reaches the line, and can somebody outside control that input? Quote the lines you rely on. Say "not reachable" or "unknown" where that is the case.
+
+Check the answer yourself, and do not upload code that your company does not allow to leave. Direct support for an API with your own key is on the roadmap.
+
+## More ways to run it
 
 ```bash
 # No network at all: download the fixes once, then cut the network.
-docker run --rm -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0 pull
-docker run --rm --network none -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0 tree
+docker run --rm -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0 pull
+docker run --rm --network none -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0 tree
 
 # As strict as possible: no rights, no writable file system.
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0
+  -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
 
 # Compose, after cloning this repository. SRC is the folder to check.
 SRC=/path/to/project docker compose run --rm scan
 
-# Build the image yourself and run the same tests as the release.
+# With Go, or as an own image with the tests of the release.
+go install github.com/Phuc1/stalecopy/cmd/stalecopy@v0.4.0
 docker build -t stalecopy:dev . && scripts/test-image.sh stalecopy:dev
 ```
-
-PowerShell for the Compose line: `$env:SRC="C:/work/project"; docker compose run --rm scan`
-
-### Versions
-
-Images have the full version as their only tag, for example `0.3.0`. There is no `latest`, so you always know what you run. [CHANGELOG.md](CHANGELOG.md) says what each version changes. Docker Hub keeps the **newest 3 versions**; older programs stay on the GitHub releases page. To update, change the number; to remove everything: `docker volume rm stalecopy-sigs` and `docker image rm dphphuc/stalecopy:0.3.0`.
-
-No image is pushed before [`scripts/test-image.sh`](scripts/test-image.sh) passes, and the pushed image is pulled and tested again.
-
-## Run it without Docker
-
-Take the program for your system from the releases page, compare it with `SHA256SUMS`, or build it with Go:
-
-```bash
-go install github.com/Phuc1/stalecopy/cmd/stalecopy@latest
-stalecopy scan path/to/project
-```
-
-| Command | Looks at | Network |
-|---|---|---|
-| `tree` | copied source code against fix commits | no |
-| `deps` | npm, yarn, pnpm, Python, Go, Rust, PHP, Ruby, Maven, Gradle, `.jar`/`.war`, and **.NET**: `*.deps.json`, `packages.lock.json`, `project.assets.json`, `*.csproj`, `Directory.Packages.props`, `packages.config`, shared runtimes | osv.dev |
-| `config` | nginx and HAProxy files: client address that anybody can forge, rate limit by a header, old TLS, path traversal by `alias`, backend certificate not checked, load balancing traps | no |
-| `ai` | model files that run code when loaded (pickle, `.pt`), `trust_remote_code`, MCP servers without a fixed version or with a secret in the file, AI server images without a version, open Ollama | no |
-| `host` | Debian, Ubuntu, Alpine, Rocky, AlmaLinux packages, installed .NET runtimes | osv.dev |
-| `edge` | your own domain behind Cloudflare | your site |
 
 ### .NET
 
@@ -112,6 +198,12 @@ GitHub Actions:
 ```
 
 `command: tree` is the default and needs only the patches.
+
+### Versions
+
+Images have the full version as their only tag. There is no `latest`, so you always know what you run. Docker Hub keeps the **newest 3 versions**; older programs stay on the GitHub releases page. No image is pushed before [`scripts/test-image.sh`](scripts/test-image.sh) passes, and the pushed image is pulled and tested again. The programs are tested on Linux, Windows and macOS.
+
+Remove everything: `docker volume rm stalecopy-sigs` and `docker image rm dphphuc/stalecopy:0.4.0`.
 
 ## Verdicts
 
@@ -159,5 +251,10 @@ stalecopy is for the case in between: any fix commit, several languages, one sma
 3. Compare tokens instead of lines, to survive a new line wrap.
 4. Measured cases for Java, C#, JavaScript and Go.
 5. Kubernetes: ingress annotations and Gateway API routes.
+6. Optional: ask an AI service about reachability, with your own key, off by default, sending only the lines around a finding.
 
-Apache-2.0. Written with the help of an AI assistant (Claude).
+## License and contributing
+
+[Apache-2.0](LICENSE): everybody may use, change and sell it, also companies, and contributors give a patent license with their code. Help is welcome, above all from people who know C, .NET, Java or a library in the list: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Maintainer: [Phuc1](https://github.com/Phuc1). Written with the help of an AI assistant (Claude).

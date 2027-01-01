@@ -1,0 +1,14 @@
+name: New fix for the list
+description: A library that people copy got a security fix
+body:
+  - type: input
+    id: pin
+    attributes: {label: Id and commit, placeholder: "CVE-2027-12345=owner/repo@40 digit commit"}
+    validations: {required: true}
+  - type: input
+    id: link
+    attributes: {label: Link to the public advisory}
+    validations: {required: true}
+  - type: input
+    id: copies
+    attributes: {label: A project that carries a copy of this library}
