@@ -1,5 +1,5 @@
 name: release
-# Push a tag such as v0.1.0. Docker Hub needs the repository variable
+# Push a tag such as v0.1.0, or publish a release with a new tag on GitHub. Docker Hub needs the repository variable
 # DOCKERHUB_USERNAME and the secret DOCKERHUB_TOKEN (scope: read and write).
 on:
   push:
@@ -31,7 +31,10 @@ jobs:
               -o "dist/stalecopy_${os}_${arch}$ext" ./cmd/stalecopy
           done
           cd dist && sha256sum stalecopy_* > SHA256SUMS && cat SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 
