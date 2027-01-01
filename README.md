@@ -1,6 +1,6 @@
 # stalecopy
 
-Finds **copied source code that misses a known security fix**.
+Finds **code that misses a known security fix**, above all copied source code that other scanners do not see, and a few settings that open a hole: nginx, HAProxy, AI servers, a site behind Cloudflare.
 
 Projects often carry a copy of zlib, expat, libwebp, cJSON or `requests` in their own tree. No lock file names that copy, so most dependency scanners do not see it, and it stays old. stalecopy takes the fix commit of a CVE and looks for places where the old code is still there and the fix is not.
 
@@ -19,10 +19,32 @@ One static program for Linux, Windows and macOS. No dependencies. It only reads,
 go install github.com/Phuc1/stalecopy/cmd/stalecopy@latest
 
 stalecopy pull @signatures/watchlist.txt   # fix commits of often copied libraries
-stalecopy tree  path/to/project            # copied code, works offline
-stalecopy deps  path/to/project            # lock files, asks osv.dev
-stalecopy host                             # Debian, Ubuntu, Alpine, Rocky, AlmaLinux packages
+stalecopy scan  path/to/project            # the four checks below in one report
 ```
+
+| Command | Looks at | Network |
+|---|---|---|
+| `tree` | copied source code against fix commits | no |
+| `deps` | npm, yarn, pnpm, Python, Go, Rust, PHP, Ruby, Maven, Gradle, `.jar`/`.war`, and **.NET**: `*.deps.json`, `packages.lock.json`, `project.assets.json`, `*.csproj`, `Directory.Packages.props`, `packages.config`, shared runtimes | osv.dev |
+| `config` | nginx and HAProxy files: client address that anybody can forge, rate limit by a header, old TLS, path traversal by `alias`, backend certificate not checked, load balancing traps | no |
+| `ai` | model files that run code when loaded (pickle, `.pt`), `trust_remote_code`, MCP servers without a fixed version or with a secret in the file, AI server images without a version, open Ollama | no |
+| `host` | Debian, Ubuntu, Alpine, Rocky, AlmaLinux packages, installed .NET runtimes | osv.dev |
+| `edge` | your own domain behind Cloudflare | your site |
+
+### .NET
+
+Scan the **publish folder**, not only the source: `App.deps.json` names everything that ships, also indirect packages and, for a self-contained program, the runtime itself. Versions without support are reported, because an empty result for them would be wrong: no fixes means no new advisories either.
+
+### A domain behind Cloudflare
+
+```console
+$ stalecopy edge shop.example.com                 # prints a TXT record to add
+$ stalecopy edge -token TOKEN -origin 203.0.113.7 shop.example.com
+HIGH    edge-origin-open  shop.example.com
+        origin answers https directly with 200: WAF, rate limits and bot rules of the CDN can be walked around
+```
+
+It works only after a DNS record proves that the domain is yours. It sends about six ordinary requests and no attack strings. Run it from a network that is not on the allow list of the origin. Before you test more than this, read [Cloudflare's rules](https://developers.cloudflare.com/fundamentals/reference/scans-penetration/).
 
 You can put your own patch in `signatures/`, for example `MYBUG-1__fix.patch` from `git format-patch -1`. That answers "which of our repositories still have this bug?".
 
@@ -32,8 +54,10 @@ GitHub Actions:
 
 ```yaml
 - uses: Phuc1/stalecopy@<commit>
-  with: {path: ., fail-on: missing}
+  with: {path: ., command: scan, fail-on: missing}
 ```
+
+`command: tree` is the default and needs only the patches.
 
 ## Verdicts
 
@@ -43,6 +67,10 @@ GitHub Actions:
 | `PARTIAL_FIX` | some parts of the patch are there, some are not |
 | `REVIEW` | same place, but changed by somebody: a person has to look |
 | `FIXED` | the fix is there (shown with `-all`) |
+
+### What the rules mean
+
+Findings of `config`, `ai`, `edge` and .NET support carry `HIGH`, `MEDIUM`, `LOW` or `INFO` and a fix. `HIGH` and `MEDIUM` change the exit code. In tests, examples and documentation they become `INFO` (shown with `-all`), except model files that run code and secrets in MCP files.
 
 Exit code 0: nothing found. 1: something found. 2: error, the answer is not complete.
 
@@ -56,6 +84,10 @@ Exit code 0: nothing found. 1: something found. 2: error, the answer is not comp
 - Very small fixes with no distinctive line around them cannot be searched for. They are named under `NOT CHECKED`.
 - `pull CVE-...` needs a link to the fix commit in the OSV record, and many records have none or name a release commit. Then give it yourself: `pull CVE-2021-3520=lz4/lz4@8301a21773ef61656225e264f4f06ae14462bca7`. The built-in watch list does this.
 - `host` has no data for Windows and macOS. It prints the version and says so. RPM systems other than Rocky and AlmaLinux are not mapped yet.
+- `ai` looks for known tricks. **No finding does not make a model file safe**: a pickle can hide a call in ways that no list of names covers. Prefer safetensors.
+- `config` reads files one by one. Values from `include`, Lua, a template engine or an ingress controller are not followed.
+- `edge` sees only what your network sees, and only the address that you give. It cannot prove that no other way to the origin exists.
+- .NET Framework 4.x is patched by Windows Update and is not checked.
 - Measured results, also the weak points: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Related tools
@@ -68,9 +100,10 @@ stalecopy is for the case in between: any fix commit, several languages, one sma
 
 ## Roadmap
 
-1. Windows: compare the build number with Microsoft's monthly security data.
+1. Windows and .NET Framework: compare the build number with Microsoft's monthly security data.
 2. macOS and Homebrew packages.
 3. Compare tokens instead of lines, to survive a new line wrap.
 4. Measured cases for Java, C#, JavaScript and Go.
+5. Kubernetes: ingress annotations and Gateway API routes.
 
 Apache-2.0. Written with the help of an AI assistant (Claude).

@@ -53,7 +53,7 @@ func TestLockFiles(t *testing.T) {
 		{"packages.lock.json", `{"version":1,"dependencies":{"net8.0":{"Newtonsoft.Json":{"type":"Direct","resolved":"12.0.1"},"mine":{"type":"Project"}}}}`, []string{"NuGet Newtonsoft.Json 12.0.1"}, ""},
 		{"Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    nokogiri (1.15.4-x86_64-linux)\n      racc (~> 1.4)\n    racc (1.7.1)\n\nPLATFORMS\n  ruby\n", []string{"RubyGems nokogiri 1.15.4", "RubyGems racc 1.7.1"}, ""},
 		{"flask-3.0.0.dist-info/METADATA", "Metadata-Version: 2.1\r\nName: Flask\r\nVersion: 3.0.0\r\n\r\nVersion: 9\r\n", []string{"PyPI flask 3.0.0"}, ""},
-		{"yarn.lock", "x", nil, "not supported"},
+		{"mix.lock", "x", nil, "not supported"},
 		{"package-lock.json", "{broken", nil, "package-lock.json"},
 	} {
 		dir := t.TempDir()

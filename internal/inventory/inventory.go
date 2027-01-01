@@ -3,6 +3,7 @@
 package inventory
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Phuc1/stalecopy/internal/issue"
 	"github.com/Phuc1/stalecopy/internal/osv"
 )
 
@@ -21,6 +23,7 @@ import (
 // "no finding" honest.
 type Result struct {
 	Packages    []osv.Package `json:"packages"`
+	Issues      []issue.Issue `json:"issues,omitempty"`
 	NotAssessed []string      `json:"not_assessed"`
 }
 
@@ -48,12 +51,36 @@ var locks = map[string]parser{
 	"composer.lock":       composer,
 	"packages.lock.json":  nuget,
 	"Gemfile.lock":        gemfile,
+	"yarn.lock":           yarnLock,
+	"pnpm-lock.yaml":      pnpmLock,
+	"Pipfile.lock":        pipfileLock,
+	"gradle.lockfile":     gradleLock,
+	"pom.xml":             pom,
+	// .NET
+	"project.assets.json":      assetsJSON,
+	"packages.config":          project,
+	"Directory.Packages.props": project,
+	"Directory.Build.props":    project,
+}
+
+// byEnding finds files whose name starts with the program name.
+func byEnding(name string) parser {
+	l := strings.ToLower(name)
+	for _, e := range []struct {
+		end string
+		p   parser
+	}{{".deps.json", depsJSON}, {".csproj", project}, {".fsproj", project}, {".vbproj", project}} {
+		if strings.HasSuffix(l, e.end) {
+			return e.p
+		}
+	}
+	return nil
 }
 
 // Known manifests without a parser here. They are named, not ignored.
 var unsupported = map[string]bool{
-	"yarn.lock": true, "pnpm-lock.yaml": true, "pom.xml": true, "build.gradle": true, "build.gradle.kts": true,
-	"Pipfile.lock": true, "pubspec.lock": true, "mix.lock": true, "conan.lock": true, "packages.config": true, "Package.resolved": true,
+	"build.gradle": true, "build.gradle.kts": true,
+	"pubspec.lock": true, "mix.lock": true, "conan.lock": true, "Package.resolved": true, "bun.lock": true, "bun.lockb": true,
 }
 
 // Deps finds lock files below root.
@@ -79,12 +106,33 @@ func Deps(root string) (*Result, error) {
 			if p != root && (d.Name() == ".git" || d.Name() == "node_modules") {
 				return fs.SkipDir
 			}
+			if r.installedRuntime(p, rel) {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		if l := strings.ToLower(d.Name()); strings.HasSuffix(l, ".jar") || strings.HasSuffix(l, ".war") || strings.HasSuffix(l, ".ear") {
+			if in, err := d.Info(); err != nil || in.Size() > maxJar {
+				r.skip("%s: too large", rel)
+				return nil
+			}
+			z, err := zip.OpenReader(p)
+			if err != nil {
+				r.skip("%s: not a readable jar", rel)
+				return nil
+			}
+			defer z.Close()
+			left := int64(maxJar)
+			jar(r, &z.Reader, rel, 0, &left)
+			return nil
+		}
 		f := locks[d.Name()]
+		if f == nil {
+			f = byEnding(d.Name())
+		}
 		if d.Name() == "METADATA" && strings.HasSuffix(filepath.Dir(p), ".dist-info") {
 			f = distInfo
 		}
@@ -116,6 +164,14 @@ func (r *Result) dedupe() {
 		}
 	}
 	r.Packages = out
+	issue.Sort(r.Issues)
+	is := r.Issues[:0]
+	for i, x := range r.Issues {
+		if i == 0 || x != r.Issues[i-1] {
+			is = append(is, x)
+		}
+	}
+	r.Issues = is
 }
 
 func pkgKey(p osv.Package) string {

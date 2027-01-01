@@ -12,7 +12,11 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/Phuc1/stalecopy/internal/aicheck"
+	"github.com/Phuc1/stalecopy/internal/config"
+	"github.com/Phuc1/stalecopy/internal/edge"
 	"github.com/Phuc1/stalecopy/internal/inventory"
+	"github.com/Phuc1/stalecopy/internal/issue"
 	"github.com/Phuc1/stalecopy/internal/match"
 	"github.com/Phuc1/stalecopy/internal/osv"
 	"github.com/Phuc1/stalecopy/internal/report"
@@ -20,13 +24,19 @@ import (
 
 var version = "dev"
 
-const usage = `stalecopy finds code that misses a known security fix. It only reads.
+const usage = `stalecopy finds code that misses a known security fix, and settings that open a hole.
+It only reads.
 
+  stalecopy scan  [-sigs DIR] [PATH]        everything below for one folder: tree, deps, config, ai
   stalecopy pull  [-sigs DIR] ID...|@FILE   download the fix commits of CVE/GHSA/OSV ids,
                                             or exactly one with ID=owner/repo@commit
   stalecopy tree  [-sigs DIR] [PATH]        find copied source code without these fixes
-  stalecopy deps  [PATH]                    check lock files and installed Python packages with osv.dev
-  stalecopy host  [-root DIR]               check the operating system packages with osv.dev
+  stalecopy deps  [PATH]                    check lock files, .NET, Java and Python packages with osv.dev
+  stalecopy config [PATH]                   check nginx and HAProxy files
+  stalecopy ai    [PATH]                    check model files, MCP servers and AI server settings
+  stalecopy host  [-root DIR]               check the operating system packages and .NET runtimes
+  stalecopy edge  [-origin IP] [-token T] DOMAIN
+                                            check your own domain behind Cloudflare (needs a DNS record as proof)
   stalecopy version
 
 Common options: -format text|json|sarif  -o FILE
@@ -65,7 +75,9 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		ctxMin  = fl.Float64("context", match.DefaultContext, "share of lines around the fix that must match, 0.5 to 1")
 		maxFile = fl.Int64("max-file", match.MaxFile, "skip source files larger than this many bytes")
 		all     = fl.Bool("all", false, "also list places that are already fixed")
-		failOn  = fl.String("fail-on", "missing", "tree: exit 1 on 'missing', 'review' or 'never'")
+		failOn  = fl.String("fail-on", "missing", "exit 1 on 'missing', 'review' (also unsure copies) or 'never'")
+		origin  = fl.String("origin", "", "edge: IP address of your origin server")
+		token   = fl.String("token", "", "edge: value of the proof record")
 		root    = fl.String("root", "/", "host: mounted file system to read")
 		maxFix  = fl.Int("max-files", 40, "pull: ignore commits that change more files than this")
 	)
@@ -76,7 +88,7 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK, nil
-	case "pull", "tree", "deps", "host":
+	case "pull", "tree", "deps", "host", "scan", "config", "ai", "edge":
 	default:
 		fmt.Fprint(stderr, usage)
 		return exitError, fmt.Errorf("unknown command %q", cmd)
@@ -115,66 +127,58 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		target = fl.Arg(0)
 	case fl.NArg() > 1:
 		return exitError, errors.New("give one path, after the options")
+	case cmd == "edge":
+		return exitError, errors.New("edge needs a domain, after the options")
 	}
-	if st, err := os.Stat(target); err != nil {
+	if cmd == "edge" {
+		if *token == "" {
+			fmt.Fprint(stdout, edge.Proof(target, edge.NewToken()))
+			return exitError, errors.New("nothing was checked yet: the proof record is missing")
+		}
+	} else if st, err := os.Stat(target); err != nil {
 		return exitError, err
 	} else if cmd == "host" && !st.IsDir() {
 		return exitError, fmt.Errorf("%s is not a folder", target)
 	}
 
 	d := &report.Doc{Tool: "stalecopy", Version: version, Command: cmd, Target: target}
-	code := exitOK
-	if cmd == "tree" {
-		sg, warn, err := match.Load(*sigs)
-		d.NotAssessed = warn
-		if err != nil {
-			return exitError, fmt.Errorf("%w (run 'stalecopy pull CVE-...' first)", err)
-		}
-		res, st, err := match.NewIndex(sg, match.Options{Context: *ctxMin}).Tree(target, *maxFile)
-		if err != nil {
+	rn := &run{ctx: ctx, c: c, d: d, failOn: *failOn}
+	var steps []func() error
+	tree := func() error { return rn.tree(*sigs, target, *ctxMin, *maxFile, cmd == "scan") }
+	deps := func() error { return rn.packages(func() (*inventory.Result, error) { return inventory.Deps(target) }) }
+	conf := func() error { return rn.config(target) }
+	ai := func() error { return rn.ai(target) }
+	switch cmd {
+	case "tree":
+		steps = append(steps, tree)
+	case "deps":
+		steps = append(steps, deps)
+	case "config":
+		steps = append(steps, conf)
+	case "ai":
+		steps = append(steps, ai)
+	case "scan":
+		steps = append(steps, tree, deps, conf, ai)
+	case "host":
+		steps = append(steps, func() error {
+			return rn.packages(func() (*inventory.Result, error) { return inventory.Host(target) })
+		})
+	case "edge":
+		steps = append(steps, func() error {
+			r, err := edge.New().Run(ctx, target, *origin, *token)
+			if err == nil {
+				d.Passed = r.Passed
+				rn.issues(r.Issues, r.Skipped)
+			}
+			return err
+		})
+	}
+	for _, f := range steps {
+		if err := f(); err != nil {
 			return exitError, err
-		}
-		d.Copies, d.Scanned, d.Signatures = res, st.Scanned, len(sg)
-		d.NotAssessed = append(d.NotAssessed, st.Skipped...)
-		if st.Scanned == 0 {
-			d.NotAssessed = append(d.NotAssessed, "no source file of a supported language was found")
-		}
-		for _, r := range res {
-			if *failOn == "never" || r.Superseded {
-				continue
-			}
-			if r.Verdict == match.Missing || r.Verdict == match.Partial || (*failOn == "review" && r.Verdict == match.Review) {
-				code = exitFound
-			}
-		}
-	} else {
-		var inv *inventory.Result
-		var err error
-		if cmd == "host" {
-			inv, err = inventory.Host(target)
-		} else {
-			inv, err = inventory.Deps(target)
-		}
-		if err != nil {
-			return exitError, err
-		}
-		d.Packages, d.NotAssessed = len(inv.Packages), inv.NotAssessed
-		if len(inv.Packages) > 0 {
-			if d.Findings, err = c.Query(ctx, inv.Packages); err != nil {
-				return exitError, fmt.Errorf("osv.dev did not answer completely, no result: %w", err)
-			}
-		} else {
-			d.NotAssessed = append(d.NotAssessed, "no package list was found")
-		}
-		if len(d.Findings) > 0 {
-			if err := c.MarkKEV(ctx, d.Findings); err != nil {
-				d.NotAssessed = append(d.NotAssessed, "CISA list of exploited CVEs: "+err.Error())
-			}
-			if *failOn != "never" {
-				code = exitFound
-			}
 		}
 	}
+	issue.Sort(d.Issues)
 
 	w := stdout
 	var f *os.File
@@ -200,7 +204,104 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	if err != nil {
 		return exitError, err
 	}
-	return code, nil
+	if rn.found && *failOn != "never" {
+		return exitFound, nil
+	}
+	return exitOK, nil
+}
+
+// run collects the answers of several checks in one report.
+type run struct {
+	ctx    context.Context
+	c      *osv.Client
+	d      *report.Doc
+	failOn string
+	found  bool
+}
+
+func (r *run) issues(is []issue.Issue, skipped []string) {
+	r.d.Issues = append(r.d.Issues, is...)
+	r.d.NotAssessed = append(r.d.NotAssessed, skipped...)
+	for _, i := range is {
+		if i.Severity.Rank() >= issue.Medium.Rank() {
+			r.found = true
+		}
+	}
+}
+
+// tree compares source files with the patches. As one part of a full scan it
+// may be missing, and then the report says so.
+func (r *run) tree(sigs, target string, ctxMin float64, maxFile int64, optional bool) error {
+	sg, warn, err := match.Load(sigs)
+	r.d.NotAssessed = append(r.d.NotAssessed, warn...)
+	if err != nil {
+		if optional {
+			r.d.NotAssessed = append(r.d.NotAssessed, "copied source code: no patches, run 'stalecopy pull @watchlist.txt' first")
+			return nil
+		}
+		return fmt.Errorf("%w (run 'stalecopy pull CVE-...' first)", err)
+	}
+	res, st, err := match.NewIndex(sg, match.Options{Context: ctxMin}).Tree(target, maxFile)
+	if err != nil {
+		return err
+	}
+	r.d.Copies, r.d.Scanned, r.d.Signatures = res, st.Scanned, len(sg)
+	r.d.NotAssessed = append(r.d.NotAssessed, st.Skipped...)
+	if st.Scanned == 0 {
+		r.d.NotAssessed = append(r.d.NotAssessed, "no source file of a supported language was found")
+	}
+	for _, x := range res {
+		if !x.Superseded && (x.Verdict == match.Missing || x.Verdict == match.Partial || (r.failOn == "review" && x.Verdict == match.Review)) {
+			r.found = true
+		}
+	}
+	return nil
+}
+
+func (r *run) packages(read func() (*inventory.Result, error)) error {
+	inv, err := read()
+	if err != nil {
+		return err
+	}
+	r.issues(inv.Issues, inv.NotAssessed)
+	r.d.Packages = len(inv.Packages)
+	if len(inv.Packages) == 0 {
+		r.d.NotAssessed = append(r.d.NotAssessed, "no package list was found")
+		return nil
+	}
+	if r.d.Findings, err = r.c.Query(r.ctx, inv.Packages); err != nil {
+		return fmt.Errorf("osv.dev did not answer completely, no result: %w", err)
+	}
+	if len(r.d.Findings) > 0 {
+		r.found = true
+		if err := r.c.MarkKEV(r.ctx, r.d.Findings); err != nil {
+			r.d.NotAssessed = append(r.d.NotAssessed, "CISA list of exploited CVEs: "+err.Error())
+		}
+	}
+	return nil
+}
+
+func (r *run) config(target string) error {
+	is, n, skipped, err := config.Tree(target)
+	if err != nil {
+		return err
+	}
+	r.issues(is, skipped)
+	r.d.Configs = n
+	if n == 0 {
+		r.d.NotAssessed = append(r.d.NotAssessed, "no nginx or HAProxy file was found")
+	}
+	return nil
+}
+
+func (r *run) ai(target string) error {
+	a, err := aicheck.Tree(target)
+	if err != nil {
+		return err
+	}
+	r.issues(a.Issues, a.Skipped)
+	r.d.Models = a.Models
+	return nil
 }
 
 func pull(ctx context.Context, c *osv.Client, args []string, dir string, maxFiles int, stderr io.Writer) (int, error) {

@@ -19,6 +19,14 @@ On the same day a scan of qtbase, which carries the newest PCRE2, reported two f
 
 `scripts/calibrate.sh` now compares every fix in `signatures/watchlist.txt` with the newest code of its own project and refuses a fix that is reported there. It removed 2 of 59. CI runs it every Monday. Patches that you add yourself or take from OSV are not calibrated: check a hit against the newest upstream code first.
 
+## A finding is not a vulnerability: one worked example
+
+A scan of 104 public projects on 1 January 2027 listed 8 with at least one missing fix. One of them carries a libpng without the fix for an out-of-bounds write in ARM code, compiles that code, and calls it with data from a file. That looks like a real hole. It was built for ARM and run with 80 images, with and without the fix: the output is equal, and the stray write ends at most 21 bytes before the row, inside the 32 bytes of padding that libpng keeps there. So the copy is old, updating it is right, but there is no proof of harm in that program. Do this work before you call something a vulnerability.
+
+## The checks of settings
+
+`config` and `ai` were run on 12 public projects (among them nginx, HAProxy, ingress-nginx, h5bp's nginx settings, vLLM, Ollama, Dify). Outside tests and examples: nginx and HAProxy files 0 alarms of medium or higher, AI 142, of which 135 are `trust_remote_code` inside vLLM, which is true but expected for a program whose job is to load models. Only these projects were counted, and nobody has measured yet what the rules miss.
+
 What these numbers do not say:
 
 - 49 cases are few. They are well known C and Python projects.

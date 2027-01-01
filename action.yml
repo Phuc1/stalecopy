@@ -4,6 +4,9 @@ inputs:
   path:
     description: Folder to scan
     default: .
+  command:
+    description: tree (copied code) or scan (also packages, settings, AI files)
+    default: tree
   ids:
     description: CVE, GHSA or OSV ids, separated by spaces. Empty uses the built-in watch list.
     default: ""
@@ -23,16 +26,18 @@ runs:
     - shell: bash
       env:
         IN_PATH: ${{ inputs.path }}
+        IN_CMD: ${{ inputs.command }}
         IN_IDS: ${{ inputs.ids }}
         IN_SARIF: ${{ inputs.sarif }}
         IN_FAIL: ${{ inputs.fail-on }}
         ACTION: ${{ github.action_path }}
       run: |
         set -euo pipefail
+        case "$IN_CMD" in tree|scan) ;; *) echo "command must be tree or scan" >&2; exit 2;; esac
         bin="$RUNNER_TEMP/stalecopy"
         sigs="$RUNNER_TEMP/stalecopy-sigs"
         (cd "$ACTION" && CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/stalecopy)
         read -r -a ids <<< "${IN_IDS:-@$ACTION/signatures/watchlist.txt}"
         "$bin" pull -sigs "$sigs" "${ids[@]}"
-        "$bin" tree -sigs "$sigs" -fail-on never -format sarif -o "$IN_SARIF" "$IN_PATH"
-        "$bin" tree -sigs "$sigs" -fail-on "$IN_FAIL" "$IN_PATH"
+        "$bin" "$IN_CMD" -sigs "$sigs" -fail-on never -format sarif -o "$IN_SARIF" "$IN_PATH"
+        "$bin" "$IN_CMD" -sigs "$sigs" -fail-on "$IN_FAIL" "$IN_PATH"

@@ -1,5 +1,6 @@
 # Docker Desktop:
 #   docker compose run --rm pull                     download the patches once
+#   SRC=C:/work/project docker compose run --rm scan  everything for one folder
 #   SRC=C:/work/project docker compose run --rm tree  scan a folder, no network
 #   SRC=C:/work/project docker compose run --rm deps  check lock files with osv.dev
 x-safe: &safe
@@ -16,6 +17,10 @@ services:
     <<: *safe
     command: [pull, -sigs, /sigs, "@/watchlist.txt"]
     volumes: ["sigs:/sigs"]
+  scan:
+    <<: *safe
+    command: [scan, -sigs, /sigs, /src]
+    volumes: ["sigs:/sigs:ro", "${SRC:-.}:/src:ro"]
   tree:
     <<: *safe
     command: [tree, -sigs, /sigs, /src]

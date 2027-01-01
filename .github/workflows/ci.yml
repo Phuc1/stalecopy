@@ -64,3 +64,7 @@ jobs:
           SRC=/tmp/old docker compose run --rm tree | tee /tmp/out.txt || code=$?
           test "$code" = 1
           grep -q 'MISSING_FIX.*CVE-2022-37434.*deps/zlib/inflate.c' /tmp/out.txt
+          code=0
+          SRC="$PWD/internal/aicheck/testdata" docker compose run --rm scan | tee /tmp/scan.txt || code=$?
+          test "$code" = 1
+          grep -q ai-pickle-runs-code /tmp/scan.txt

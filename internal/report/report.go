@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/Phuc1/stalecopy/internal/issue"
 	"github.com/Phuc1/stalecopy/internal/match"
 	"github.com/Phuc1/stalecopy/internal/osv"
 )
@@ -21,6 +23,10 @@ type Doc struct {
 	Copies      []match.Result `json:"copies,omitempty"`
 	Packages    int            `json:"packages_checked,omitempty"`
 	Findings    []osv.Finding  `json:"findings,omitempty"`
+	Issues      []issue.Issue  `json:"issues,omitempty"`
+	Configs     int            `json:"config_files_checked,omitempty"`
+	Models      int            `json:"model_files_opened,omitempty"`
+	Passed      []string       `json:"passed,omitempty"`
 	Scanned     int            `json:"files_scanned,omitempty"`
 	Signatures  int            `json:"signatures,omitempty"`
 	NotAssessed []string       `json:"not_assessed"`
@@ -72,17 +78,49 @@ func Text(w io.Writer, d *Doc, all bool) {
 		fmt.Fprintf(w, "%-10s %s %s  %s%s\n%11s%s; %s; %s\n", clean(f.Ecosystem), clean(f.Name), clean(f.Version), clean(f.ID), k,
 			"", clean(strings.Join(f.Aliases, ", ")), clean(fix), clean(f.Source))
 	}
-	if shown > 0 {
+	infos := 0
+	for _, i := range d.Issues {
+		if i.Severity == issue.Info && !all {
+			infos++
+			continue
+		}
+		shown++
+		loc := i.File
+		if i.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", i.File, i.Line)
+		}
+		fmt.Fprintf(w, "%-7s %s  %s\n%8s%s\n%8sfix: %s\n", i.Severity, clean(i.Rule), clean(loc), "", clean(i.Message), "", clean(i.Fix))
+	}
+	for _, p := range d.Passed {
+		fmt.Fprintln(w, "ok     ", clean(p))
+	}
+	if shown+len(d.Passed) > 0 {
 		fmt.Fprintln(w)
 	}
-	switch d.Command {
-	case "tree":
-		fmt.Fprintf(w, "%d file(s) compared with %d patch(es): %d place(s) listed, %d already fixed, %d explained by a later fix.\n", d.Scanned, d.Signatures, shown, fixed, old)
-		if shown == 0 {
+	in := func(cmds ...string) bool { return slices.Contains(cmds, d.Command) }
+	if in("tree") || d.Signatures > 0 {
+		places := 0
+		for _, r := range d.Copies {
+			if r.Verdict != match.Fixed && !r.Superseded {
+				places++
+			}
+		}
+		fmt.Fprintf(w, "%d source file(s) compared with %d patch(es): %d place(s) without the fix or unsure, %d already fixed, %d explained by a later fix.\n", d.Scanned, d.Signatures, places, fixed, old)
+		if places == 0 {
 			fmt.Fprintln(w, "No stale copy found for these patches. This says nothing about other vulnerabilities.")
 		}
-	default:
+	}
+	if in("deps", "host", "scan") {
 		fmt.Fprintf(w, "%d package(s) checked, %d finding(s).\n", d.Packages, len(d.Findings))
+	}
+	if in("config", "scan") {
+		fmt.Fprintf(w, "%d nginx or HAProxy file(s) checked.\n", d.Configs)
+	}
+	if in("ai", "scan") {
+		fmt.Fprintf(w, "%d model file(s) opened. This is a filter for known tricks, not a proof that a model is safe.\n", d.Models)
+	}
+	if infos > 0 {
+		fmt.Fprintf(w, "%d note(s) hidden, show them with -all.\n", infos)
 	}
 	if len(d.NotAssessed) > 0 {
 		fmt.Fprintln(w, "NOT CHECKED:")
@@ -102,16 +140,18 @@ func JSON(w io.Writer, d *Doc) error {
 	return e.Encode(d)
 }
 
+const osvPage = "https://osv.dev/vulnerability/"
+
 type obj = map[string]any
 
 // SARIF prints results for GitHub code scanning.
 func SARIF(w io.Writer, d *Doc) error {
 	rules, results := []obj{}, []obj{}
 	seen := map[string]bool{}
-	rule := func(id, text string) {
+	rule := func(id, text, help string) {
 		if !seen[id] {
 			seen[id] = true
-			rules = append(rules, obj{"id": id, "shortDescription": obj{"text": text}, "helpUri": "https://osv.dev/vulnerability/" + id})
+			rules = append(rules, obj{"id": id, "shortDescription": obj{"text": text}, "helpUri": help})
 		}
 	}
 	add := func(id, level, file string, line int, text string) {
@@ -128,16 +168,23 @@ func SARIF(w io.Writer, d *Doc) error {
 		if r.Verdict == match.Review {
 			level = "note"
 		}
-		rule(r.ID, "Copied code without the fix for "+r.ID)
+		rule(r.ID, "Copied code without the fix for "+r.ID, osvPage+r.ID)
 		add(r.ID, level, r.File, r.Line, fmt.Sprintf("%s: %d of %d hunks of %s (%s) are without the fix.", r.Verdict, r.MissingHunks, r.TotalHunks, r.Patch, r.Upstream))
 	}
 	for _, f := range d.Findings {
-		rule(f.ID, f.ID+" "+f.Summary)
+		rule(f.ID, f.ID+" "+f.Summary, osvPage+f.ID)
 		level := "warning"
 		if f.KEV {
 			level = "error"
 		}
 		add(f.ID, level, f.Source, 1, fmt.Sprintf("%s %s is affected by %s. Fixed in: %s", f.Name, f.Version, f.ID, strings.Join(f.FixedIn, ", ")))
+	}
+	levels := map[issue.Severity]string{issue.High: "error", issue.Medium: "warning", issue.Low: "note"}
+	for _, i := range d.Issues {
+		if l := levels[i.Severity]; l != "" {
+			rule(i.Rule, i.Rule, "https://github.com/Phuc1/stalecopy#what-the-rules-mean")
+			add(i.Rule, l, i.File, i.Line, i.Message+". Fix: "+i.Fix)
+		}
 	}
 	notes := []obj{}
 	for _, s := range d.NotAssessed {

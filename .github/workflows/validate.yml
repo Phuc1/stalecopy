@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["internal/match/**", "internal/patch/**", "internal/osv/**", "signatures/**", "docs/*.tsv", "scripts/*.sh", ".github/workflows/validate.yml"]
+    paths: ["internal/match/**", "internal/patch/**", "internal/osv/**", "internal/inventory/**", "internal/aicheck/**", "internal/config/**", "cmd/**", "signatures/**", "docs/*.tsv", "scripts/*.sh", ".github/workflows/validate.yml"]
   schedule:
     - cron: "23 1 * * 1"
 
@@ -54,3 +54,20 @@ jobs:
           test "$code" = 1
           grep -q CVE-2023-32681 "$RUNNER_TEMP/out.txt"
           ! grep -q 'CISA list' "$RUNNER_TEMP/out.txt"
+      - name: .NET, Java, yarn, settings and AI files in one scan
+        run: |
+          set -euo pipefail
+          sc="$RUNNER_TEMP/stalecopy"; p="$RUNNER_TEMP/all"; out="$RUNNER_TEMP/all.txt"
+          mkdir -p "$p/dotnet/shared/Microsoft.AspNetCore.App/8.0.20" "$p/dotnet/shared/Microsoft.NETCore.App/8.0.20"
+          touch "$p/dotnet/shared/Microsoft.NETCore.App/8.0.20/libcoreclr.so"
+          printf '<project><dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.14.1</version></dependency></dependencies></project>' > "$p/pom.xml"
+          printf 'lodash@^4.17.0:\n  version "4.17.4"\n' > "$p/yarn.lock"
+          printf 'server {\n  listen 443 ssl;\n  ssl_protocols TLSv1 TLSv1.2;\n}\n' > "$p/site.conf"
+          cp internal/aicheck/testdata/bad4.pkl "$p/model.pkl"
+          code=0
+          "$sc" scan -sigs "$RUNNER_TEMP/sigs" "$p" | tee "$out" || code=$?
+          test "$code" = 1
+          for w in CVE-2025-55315 CVE-2021-44228 CVE-2019-10744 dotnet-end-of-support nginx-old-tls ai-pickle-runs-code; do
+            grep -q "$w" "$out" || { echo "missing: $w"; exit 1; }
+          done
+          "$sc" scan -fail-on never -sigs "$RUNNER_TEMP/sigs" -format sarif "$p" | jq -e '.runs[0].results | length > 5'

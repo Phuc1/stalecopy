@@ -20,9 +20,13 @@ func Host(root string) (*Result, error) {
 		switch runtime.GOOS {
 		case "windows":
 			windows(r)
+			r.hostDotnet("")
+			r.dedupe()
 			return r, nil
 		case "darwin":
 			mac(r)
+			r.hostDotnet("/")
+			r.dedupe()
 			return r, nil
 		case "linux":
 		default:
@@ -36,6 +40,7 @@ func Host(root string) (*Result, error) {
 		return nil, err
 	}
 	id, ver := rel["ID"], rel["VERSION_ID"]
+	r.hostDotnet(root)
 	r.skip("running kernel, containers, and software installed without the package manager")
 	switch id {
 	case "debian":
