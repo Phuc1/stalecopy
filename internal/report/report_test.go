@@ -38,3 +38,16 @@ func TestHowToFix(t *testing.T) {
 		}
 	}
 }
+
+func TestPartlyCheckedFixesAreOneLine(t *testing.T) {
+	d := &Doc{Command: "tree", NotAssessed: []string{"a.patch: 1 hunk(s) " + match.TooLittle, "b.patch: 2 hunk(s) " + match.TooLittle, "x: cannot read"}}
+	var b, c bytes.Buffer
+	Text(&b, d, false)
+	if s := b.String(); strings.Contains(s, "a.patch") || !strings.Contains(s, "of 2 fixes") || !strings.Contains(s, "x: cannot read") {
+		t.Error(s)
+	}
+	Text(&c, d, true)
+	if s := c.String(); !strings.Contains(s, "a.patch") || !strings.Contains(s, "b.patch") {
+		t.Error(s)
+	}
+}

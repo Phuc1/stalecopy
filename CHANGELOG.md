@@ -5,6 +5,7 @@ Every version names what changed. Images carry the full version as their only ta
 ## 0.4.0 (2027-01-01)
 
 - The report says how to fix: the link to the fix commit and the `git apply` command for your folder.
+- Shorter report: more than 40 lines about fixes that can only be searched in part are now one line.
 - README rewritten: what it scans and why, separate steps for Windows, macOS and Linux, how to fix, new vulnerabilities, CPU and memory, AI. Also in Vietnamese.
 - New: how the matching works, how to contribute, issue forms.
 - The release downloads each program again and runs it on Linux, Windows and macOS.

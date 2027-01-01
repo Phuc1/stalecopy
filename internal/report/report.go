@@ -158,8 +158,16 @@ func Text(w io.Writer, d *Doc, all bool) {
 	}
 	if len(d.NotAssessed) > 0 {
 		fmt.Fprintln(w, "NOT CHECKED:")
+		partly := 0
 		for _, s := range d.NotAssessed {
+			if !all && strings.HasSuffix(s, match.TooLittle) {
+				partly++
+				continue
+			}
 			fmt.Fprintln(w, "  -", clean(s))
+		}
+		if partly > 0 {
+			fmt.Fprintf(w, "  - small parts of %d fixes: too little text around them to search for (names with -all)\n", partly)
 		}
 	}
 }

@@ -23,6 +23,9 @@ type Stats struct {
 	Skipped []string `json:"files_not_scanned"`
 }
 
+// TooLittle ends the warning about places of a patch that cannot be searched for.
+const TooLittle = "have too little context and are not checked"
+
 // Load reads every *.patch and *.diff file of a directory. The ID is the file
 // name up to "__" (or up to the extension).
 func Load(dir string) (sigs []*patch.Signature, warn []string, err error) {
@@ -51,7 +54,7 @@ func Load(dir string) (sigs []*patch.Signature, warn []string, err error) {
 			continue
 		}
 		if s.Unusable > 0 {
-			warn = append(warn, fmt.Sprintf("%s: %d hunk(s) have too little context and are not checked", e.Name(), s.Unusable))
+			warn = append(warn, fmt.Sprintf("%s: %d hunk(s) %s", e.Name(), s.Unusable, TooLittle))
 		}
 		sigs = append(sigs, s)
 	}
