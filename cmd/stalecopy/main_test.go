@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Phuc1/stalecopy/internal/osv"
+)
+
+const fix = `From 0123456789abcdef Mon Sep 17 00:00:00 2001
+Subject: [PATCH] check the length
+
+diff --git a/buf.c b/buf.c
+--- a/buf.c
++++ b/buf.c
+@@ -3,5 +3,7 @@ int buf_append(struct buf *b, const char *src, size_t len)
+   size_t room = b->cap - b->used;
+   char *dst = b->data + b->used;
++  if (len > room)
++    return BUF_TOO_SMALL;
+   memcpy(dst, src, len);
+   b->used += len;
+   return 0;
+`
+
+const oldCode = "int buf_append(struct buf *b, const char *src, size_t len)\n{\n  size_t room = b->cap - b->used;\n  char *dst = b->data + b->used;\n  memcpy(dst, src, len);\n  b->used += len;\n  return 0;\n}\n"
+
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+func fake(t *testing.T, fail *bool) *osv.Client {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {
+		switch id := r.PathValue("id"); id {
+		case "CVE-2000-0001":
+			fmt.Fprintf(w, `{"id":%q,"references":[{"type":"WEB","url":"https://github.com/o/r/commit/%s"},{"type":"WEB","url":"https://github.com/../x/commit/%s"},{"type":"WEB","url":"https://evil.example/o/r/commit/%s"}],"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/o/r","events":[{"introduced":"0"},{"fixed":%q}]}]}]}`, id, sha, sha, sha, sha)
+		case "CVE-2000-0002":
+			fmt.Fprintf(w, `{"id":%q}`, id)
+		case "GHSA-aaaa-bbbb-cccc":
+			fmt.Fprintf(w, `{"id":%q,"aliases":["CVE-2000-0003"],"summary":"bad","database_specific":{"severity":"high"},"affected":[{"package":{"ecosystem":"npm","name":"left"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.1"}]}]}]}`, id)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	mux.HandleFunc("POST /v1/querybatch", func(w http.ResponseWriter, r *http.Request) {
+		if *fail {
+			http.Error(w, "no", http.StatusBadRequest)
+			return
+		}
+		var q struct {
+			Queries []struct {
+				Token   string `json:"page_token"`
+				Package struct{ Name string }
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+		}
+		var res []string
+		for _, x := range q.Queries {
+			switch {
+			case x.Package.Name == "left" && x.Token == "":
+				res = append(res, `{"next_page_token":"p2"}`) // the hit is on page 2
+			case x.Package.Name == "left":
+				res = append(res, `{"vulns":[{"id":"GHSA-aaaa-bbbb-cccc"}]}`)
+			default:
+				res = append(res, `{}`)
+			}
+		}
+		fmt.Fprintf(w, `{"results":[%s]}`, strings.Join(res, ","))
+	})
+	mux.HandleFunc("GET /o/r/commit/{f}", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, fix) })
+	mux.HandleFunc("GET /kev", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"vulnerabilities":[{"cveID":"CVE-2000-0003"}]}`)
+	})
+	s := httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	return &osv.Client{API: s.URL, GitHub: s.URL, KEV: s.URL + "/kev", HTTP: s.Client()}
+}
+
+func TestEndToEnd(t *testing.T) {
+	fail := false
+	c := fake(t, &fail)
+	dir := t.TempDir()
+	sigs, src := filepath.Join(dir, "sigs"), filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put := func(n, s string) {
+		if err := os.WriteFile(filepath.Join(src, n), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var o, e bytes.Buffer
+		code, err := realMain(context.Background(), args, &o, &e, c)
+		if code != want {
+			t.Fatalf("%v: exit %d, want %d (%v)\n%s%s", args, code, want, err, o.String(), e.String())
+		}
+		if (code == exitOK || code == exitFound) && err != nil {
+			t.Fatal(err)
+		}
+		return o.String() + e.String()
+	}
+
+	run(2, "tree", "-sigs", sigs, src) // no signatures yet
+	run(0, "pull", "-sigs", sigs, "CVE-2000-0001")
+	if f, _ := filepath.Glob(filepath.Join(sigs, "*")); len(f) != 1 || filepath.Base(f[0]) != "CVE-2000-0001__o_r__0123456789ab.patch" {
+		t.Fatalf("%v", f)
+	}
+	run(2, "pull", "-sigs", sigs, "CVE-2000-0002") // the record names no commit
+	run(2, "pull", "-sigs", sigs, "../../etc/passwd")
+	run(2, "pull", "-sigs", sigs)
+
+	put("buf.c", oldCode)
+	if s := run(1, "tree", "-sigs", sigs, src); !strings.Contains(s, "MISSING_FIX") || !strings.Contains(s, "buf.c:") {
+		t.Error(s)
+	}
+	run(0, "tree", "-sigs", sigs, "-fail-on", "never", src)
+	var sarif struct {
+		Runs []struct {
+			Results []struct{ RuleID, Level string }
+		}
+	}
+	if err := json.Unmarshal([]byte(run(1, "tree", "-sigs", sigs, "-format", "sarif", src)), &sarif); err != nil {
+		t.Fatal(err)
+	}
+	if r := sarif.Runs[0].Results; len(r) != 1 || r[0].RuleID != "CVE-2000-0001" || r[0].Level != "error" {
+		t.Errorf("%+v", sarif)
+	}
+	put("buf.c", strings.Replace(oldCode, "  memcpy", "  if (len > room)\n    return BUF_TOO_SMALL;\n  memcpy", 1))
+	if s := run(0, "tree", "-sigs", sigs, src); !strings.Contains(s, "1 already fixed") {
+		t.Error(s)
+	}
+
+	if s := run(0, "deps", src); !strings.Contains(s, "no package list was found") {
+		t.Error(s)
+	}
+	put("package-lock.json", `{"packages":{"node_modules/left":{"version":"1.0.0"},"node_modules/ok":{"version":"1.0.0"}}}`)
+	if s := run(1, "deps", src); !strings.Contains(s, "KNOWN EXPLOITED") || !strings.Contains(s, "fixed in 1.0.1") || !strings.Contains(s, "2 package(s) checked, 1 finding") {
+		t.Error(s)
+	}
+	fail = true
+	run(2, "deps", src) // no answer is never "0 findings"
+
+	run(2)
+	run(2, "nonsense")
+	run(2, "tree", "-context", "0.1", src)
+	run(2, "tree", "-format", "xml", src)
+	run(2, "tree", "-sigs", sigs, filepath.Join(dir, "missing"))
+	run(0, "version")
+}

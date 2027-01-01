@@ -1,0 +1,66 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache: false}
+      - run: go vet ./...
+      - run: go test ./...
+      - name: What the host check sees on this system
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/stalecopy" ./cmd/stalecopy
+          "$RUNNER_TEMP/stalecopy" host -fail-on never | tail -n 12
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache: false}
+      - run: test -z "$(gofmt -l .)"
+      - run: go test -race ./...
+      - run: shellcheck scripts/*.sh
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: docker build -t stalecopy:ci .
+      - name: The image works as an unprivileged user, and the scan needs no network
+        env: {IMAGE: "stalecopy:ci"}
+        run: |
+          set -euo pipefail
+          docker compose run --rm pull
+          git -c advice.detachedHead=false clone -q --depth 1 -b v1.5.0 https://github.com/libgit2/libgit2 /tmp/old
+          code=0
+          SRC=/tmp/old docker compose run --rm tree | tee /tmp/out.txt || code=$?
+          test "$code" = 1
+          grep -q 'MISSING_FIX.*CVE-2022-37434.*deps/zlib/inflate.c' /tmp/out.txt

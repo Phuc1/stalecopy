@@ -1,0 +1,5 @@
+/stalecopy
+/stalecopy.exe
+/dist/
+/signatures/*.patch
+*.sarif

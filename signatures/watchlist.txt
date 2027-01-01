@@ -1,0 +1,13 @@
+# Libraries that are often copied into other projects. One id per line.
+# Use: stalecopy pull @signatures/watchlist.txt
+CVE-2018-25032  # zlib deflate
+CVE-2022-37434  # zlib inflate, gzip extra field
+CVE-2023-45853  # minizip
+CVE-2023-4863   # libwebp
+CVE-2024-45490  # expat
+CVE-2024-45491  # expat
+CVE-2024-45492  # expat
+CVE-2021-3520   # lz4
+CVE-2025-57052  # cJSON
+CVE-2023-32681  # requests, copied into pip and others
+CVE-2023-45803  # urllib3, copied into pip and others

@@ -1,0 +1,30 @@
+# Docker Desktop:
+#   docker compose run --rm pull                     download the patches once
+#   SRC=C:/work/project docker compose run --rm tree  scan a folder, no network
+#   SRC=C:/work/project docker compose run --rm deps  check lock files with osv.dev
+x-safe: &safe
+  image: ${IMAGE:-dphphuc/stalecopy:latest}
+  build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 1g
+  pids_limit: 256
+
+services:
+  pull:
+    <<: *safe
+    command: [pull, -sigs, /sigs, "@/watchlist.txt"]
+    volumes: ["sigs:/sigs"]
+  tree:
+    <<: *safe
+    command: [tree, -sigs, /sigs, /src]
+    network_mode: none
+    volumes: ["sigs:/sigs:ro", "${SRC:-.}:/src:ro"]
+  deps:
+    <<: *safe
+    command: [deps, /src]
+    volumes: ["${SRC:-.}:/src:ro"]
+
+volumes:
+  sigs:
