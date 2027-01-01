@@ -54,17 +54,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - run: docker build -t stalecopy:ci .
-      - name: The image works as an unprivileged user, and the scan needs no network
+      - run: scripts/test-image.sh stalecopy:ci dev
+      - name: The compose commands of the README
         env: {IMAGE: "stalecopy:ci"}
         run: |
           set -euo pipefail
           docker compose run --rm pull
           git -c advice.detachedHead=false clone -q --depth 1 -b v1.5.0 https://github.com/libgit2/libgit2 /tmp/old
-          code=0
-          SRC=/tmp/old docker compose run --rm tree | tee /tmp/out.txt || code=$?
-          test "$code" = 1
-          grep -q 'MISSING_FIX.*CVE-2022-37434.*deps/zlib/inflate.c' /tmp/out.txt
-          code=0
-          SRC="$PWD/internal/aicheck/testdata" docker compose run --rm scan | tee /tmp/scan.txt || code=$?
-          test "$code" = 1
-          grep -q ai-pickle-runs-code /tmp/scan.txt
+          for cmd in scan tree; do
+            code=0
+            SRC=/tmp/old docker compose run --rm "$cmd" > /tmp/out.txt || code=$?
+            test "$code" = 1
+            grep -q 'MISSING_FIX.*CVE-2022-37434.*deps/zlib/inflate.c' /tmp/out.txt
+          done

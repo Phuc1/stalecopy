@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Phuc1/stalecopy/internal/osv"
+	"github.com/Phuc1/stalecopy/signatures"
 )
 
 const fix = `From 0123456789abcdef Mon Sep 17 00:00:00 2001
@@ -163,4 +164,68 @@ func TestEndToEnd(t *testing.T) {
 	run(2, "tree", "-format", "xml", src)
 	run(2, "tree", "-sigs", sigs, filepath.Join(dir, "missing"))
 	run(0, "version")
+}
+
+func TestBuiltInList(t *testing.T) {
+	fail := false
+	c := fake(t, &fail)
+	old := builtin
+	defer func() { builtin = old }()
+	cache, src := t.TempDir(), t.TempDir()
+	t.Setenv("STALECOPY_CACHE", cache)
+	if err := os.WriteFile(filepath.Join(src, "buf.c"), []byte(oldCode), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var o, e bytes.Buffer
+		code, err := realMain(context.Background(), args, &o, &e, c)
+		if code != want {
+			t.Fatalf("%v: exit %d, want %d (%v)\n%s%s", args, code, want, err, o.String(), e.String())
+		}
+		return o.String() + e.String()
+	}
+	// Nothing can be downloaded: no clean result, and the other checks still run.
+	builtin = "CVE-2000-0009=no/where@" + sha + "  # gone\n"
+	run(exitError, "tree", src)
+	if s := run(exitError, "scan", src); !strings.Contains(s, "copied source code: no fix commit") || !strings.Contains(s, "nginx or HAProxy file(s) checked") {
+		t.Error(s)
+	}
+	// One of two: it is used, and the other one is named.
+	builtin += "CVE-2000-0001=o/r@" + sha + "\n"
+	if s := run(exitFound, "scan", src); !strings.Contains(s, "MISSING_FIX") || !strings.Contains(s, "NOT searched for: CVE-2000-0009") {
+		t.Error(s)
+	}
+	run(exitError, "pull")
+	// Complete: the second run downloads nothing.
+	builtin = "CVE-2000-0001=o/r@" + sha + "\n"
+	if s := run(exitFound, "tree", src); !strings.Contains(s, "downloading 1") {
+		t.Error(s)
+	}
+	if s := run(exitFound, "tree", src); strings.Contains(s, "downloading") {
+		t.Error(s)
+	}
+	run(exitOK, "pull")
+	// osv.dev is down: the copy is still reported, but not as a complete answer.
+	if err := os.WriteFile(filepath.Join(src, "requirements.txt"), []byte("left==1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if s := run(exitError, "scan", src); !strings.Contains(s, "MISSING_FIX") || !strings.Contains(s, "osv.dev did not answer") {
+		t.Error(s)
+	}
+}
+
+func TestListIsPinned(t *testing.T) {
+	seen := map[string]bool{}
+	for _, e := range signatures.Entries(signatures.List) {
+		n, ok := osv.PinnedName(e)
+		if !ok || seen[n] {
+			t.Errorf("%s: not pinned to one commit, or listed twice", e)
+		}
+		seen[n] = true
+	}
+	if len(seen) < 100 {
+		t.Errorf("only %d entries", len(seen))
+	}
 }

@@ -1,0 +1,21 @@
+# Changelog
+
+Every version names what changed. Images carry the full version as their only tag; Docker Hub keeps the newest 3.
+
+## 0.3.0 (2027-01-01)
+
+- One command is enough: `docker run --rm -v "${PWD}:/src:ro" dphphuc/stalecopy:0.3.0`. The list of fixes is part of the program and the fix commits are downloaded on first use.
+- 56 more fixes, 112 in all: stb, miniaudio, dr_libs, lodepng, tinyxml2, Mbed TLS 3.6, DOMPurify, moment, lodash, Newtonsoft.Json.
+- Every fix in the list is now tested in both directions: the code just before the fix must be reported, the newest code must not. One old entry was blind and is gone.
+- `scan` no longer gives up when one part has no network. It prints the rest, names the missing part and ends with exit code 2.
+- The same place is listed once, not once per built file of a patch.
+- Images: tested before and after the push. No `latest` any more.
+
+## 0.2.0 (2027-01-01)
+
+- New commands `scan`, `config`, `ai`, `edge`.
+- `deps` and `host` read .NET; `deps` also reads Maven, Gradle, jar, yarn, pnpm and Pipfile.lock.
+
+## 0.1.0 (2027-01-01)
+
+- First version: `pull`, `tree`, `deps`, `host`.

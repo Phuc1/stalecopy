@@ -35,9 +35,14 @@ runs:
         set -euo pipefail
         case "$IN_CMD" in tree|scan) ;; *) echo "command must be tree or scan" >&2; exit 2;; esac
         bin="$RUNNER_TEMP/stalecopy"
-        sigs="$RUNNER_TEMP/stalecopy-sigs"
+        sigs_dir="$RUNNER_TEMP/stalecopy-sigs"
         (cd "$ACTION" && CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/stalecopy)
-        read -r -a ids <<< "${IN_IDS:-@$ACTION/signatures/watchlist.txt}"
-        "$bin" pull -sigs "$sigs" "${ids[@]}"
-        "$bin" "$IN_CMD" -sigs "$sigs" -fail-on never -format sarif -o "$IN_SARIF" "$IN_PATH"
-        "$bin" "$IN_CMD" -sigs "$sigs" -fail-on "$IN_FAIL" "$IN_PATH"
+        args=(-format sarif -fail-on never -o "$IN_SARIF")
+        sigs=()
+        if [ -n "$IN_IDS" ]; then
+          read -r -a ids <<< "$IN_IDS"
+          "$bin" pull -sigs "$sigs_dir" "${ids[@]}"
+          sigs=(-sigs "$sigs_dir")
+        fi
+        "$bin" "$IN_CMD" "${sigs[@]}" "${args[@]}" "$IN_PATH"
+        "$bin" "$IN_CMD" "${sigs[@]}" -fail-on "$IN_FAIL" "$IN_PATH"

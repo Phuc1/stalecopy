@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/Phuc1/stalecopy/internal/aicheck"
@@ -20,6 +21,7 @@ import (
 	"github.com/Phuc1/stalecopy/internal/match"
 	"github.com/Phuc1/stalecopy/internal/osv"
 	"github.com/Phuc1/stalecopy/internal/report"
+	"github.com/Phuc1/stalecopy/signatures"
 )
 
 var version = "dev"
@@ -27,10 +29,10 @@ var version = "dev"
 const usage = `stalecopy finds code that misses a known security fix, and settings that open a hole.
 It only reads.
 
-  stalecopy scan  [-sigs DIR] [PATH]        everything below for one folder: tree, deps, config, ai
-  stalecopy pull  [-sigs DIR] ID...|@FILE   download the fix commits of CVE/GHSA/OSV ids,
+  stalecopy scan  [PATH]                    everything below for one folder: tree, deps, config, ai
+  stalecopy tree  [-sigs DIR] [PATH]        find copied source code without a known fix
+  stalecopy pull  [-sigs DIR] [ID...|@FILE] download fix commits: the built-in list, or CVE/GHSA/OSV ids,
                                             or exactly one with ID=owner/repo@commit
-  stalecopy tree  [-sigs DIR] [PATH]        find copied source code without these fixes
   stalecopy deps  [PATH]                    check lock files, .NET, Java and Python packages with osv.dev
   stalecopy config [PATH]                   check nginx and HAProxy files
   stalecopy ai    [PATH]                    check model files, MCP servers and AI server settings
@@ -39,7 +41,8 @@ It only reads.
                                             check your own domain behind Cloudflare (needs a DNS record as proof)
   stalecopy version
 
-Common options: -format text|json|sarif  -o FILE
+Options come before the path. Common: -format text|json|sarif  -o FILE  -fail-on missing|review|never
+The fix commits are downloaded once. Folder: $STALECOPY_CACHE, or the cache folder of the user.
 Exit code: 0 nothing found, 1 something found, 2 error (the answer is not complete)
 `
 
@@ -71,7 +74,7 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	var (
 		format  = fl.String("format", "text", "text, json or sarif")
 		outFile = fl.String("o", "", "write the report to this file")
-		sigs    = fl.String("sigs", "signatures", "folder with *.patch files")
+		sigs    = fl.String("sigs", "", "folder with your own *.patch files instead of the built-in list")
 		ctxMin  = fl.Float64("context", match.DefaultContext, "share of lines around the fix that must match, 0.5 to 1")
 		maxFile = fl.Int64("max-file", match.MaxFile, "skip source files larger than this many bytes")
 		all     = fl.Bool("all", false, "also list places that are already fixed")
@@ -113,6 +116,20 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		return exitError, errors.New("-context must be between 0.5 and 1")
 	}
 	if cmd == "pull" {
+		if fl.NArg() == 0 && *sigs == "" {
+			dir, notes, err := ensure(ctx, c, stderr)
+			if err == nil && len(notes) > 0 {
+				err = errors.New(strings.Join(notes, "; "))
+			}
+			if err != nil {
+				return exitError, err
+			}
+			fmt.Fprintln(stdout, "fix commits are ready in", dir)
+			return exitOK, nil
+		}
+		if *sigs == "" {
+			*sigs = "signatures"
+		}
 		return pull(ctx, c, fl.Args(), *sigs, *maxFix, stderr)
 	}
 
@@ -144,7 +161,20 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	d := &report.Doc{Tool: "stalecopy", Version: version, Command: cmd, Target: target}
 	rn := &run{ctx: ctx, c: c, d: d, failOn: *failOn}
 	var steps []func() error
-	tree := func() error { return rn.tree(*sigs, target, *ctxMin, *maxFile, cmd == "scan") }
+	tree := func() error {
+		dir := *sigs
+		if dir == "" {
+			var err error
+			if dir, d.NotAssessed, err = ensure(ctx, c, stderr); err != nil {
+				if cmd == "scan" { // the other checks are still useful
+					rn.incomplete("copied source code: " + err.Error())
+					return nil
+				}
+				return err
+			}
+		}
+		return rn.tree(dir, target, *ctxMin, *maxFile)
+	}
 	deps := func() error { return rn.packages(func() (*inventory.Result, error) { return inventory.Deps(target) }) }
 	conf := func() error { return rn.config(target) }
 	ai := func() error { return rn.ai(target) }
@@ -178,6 +208,9 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 			return exitError, err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return exitError, err
+	}
 	issue.Sort(d.Issues)
 
 	w := stdout
@@ -204,6 +237,9 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	if err != nil {
 		return exitError, err
 	}
+	if rn.missing > 0 {
+		return exitError, fmt.Errorf("%d check(s) could not run, see NOT CHECKED", rn.missing)
+	}
 	if rn.found && *failOn != "never" {
 		return exitFound, nil
 	}
@@ -212,11 +248,19 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 
 // run collects the answers of several checks in one report.
 type run struct {
-	ctx    context.Context
-	c      *osv.Client
-	d      *report.Doc
-	failOn string
-	found  bool
+	ctx     context.Context
+	c       *osv.Client
+	d       *report.Doc
+	failOn  string
+	found   bool
+	missing int // parts of a full scan that failed
+}
+
+// incomplete keeps the rest of a full scan when one part fails. The exit code
+// says that the answer is not complete.
+func (r *run) incomplete(why string) {
+	r.missing++
+	r.d.NotAssessed = append(r.d.NotAssessed, why)
 }
 
 func (r *run) issues(is []issue.Issue, skipped []string) {
@@ -229,22 +273,26 @@ func (r *run) issues(is []issue.Issue, skipped []string) {
 	}
 }
 
-// tree compares source files with the patches. As one part of a full scan it
-// may be missing, and then the report says so.
-func (r *run) tree(sigs, target string, ctxMin float64, maxFile int64, optional bool) error {
+// tree compares source files with the patches.
+func (r *run) tree(sigs, target string, ctxMin float64, maxFile int64) error {
 	sg, warn, err := match.Load(sigs)
 	r.d.NotAssessed = append(r.d.NotAssessed, warn...)
 	if err != nil {
-		if optional {
-			r.d.NotAssessed = append(r.d.NotAssessed, "copied source code: no patches, run 'stalecopy pull @watchlist.txt' first")
-			return nil
-		}
 		return fmt.Errorf("%w (run 'stalecopy pull CVE-...' first)", err)
 	}
 	res, st, err := match.NewIndex(sg, match.Options{Context: ctxMin}).Tree(target, maxFile)
 	if err != nil {
 		return err
 	}
+	// One patch often changes a source file and its built copies; the same place
+	// is named once.
+	seen := map[string]bool{}
+	res = slices.DeleteFunc(res, func(x match.Result) bool {
+		k := fmt.Sprintf("%s\x00%s\x00%d\x00%s", x.ID, x.File, x.Line, x.Verdict)
+		dup := seen[k]
+		seen[k] = true
+		return dup
+	})
 	r.d.Copies, r.d.Scanned, r.d.Signatures = res, st.Scanned, len(sg)
 	r.d.NotAssessed = append(r.d.NotAssessed, st.Skipped...)
 	if st.Scanned == 0 {
@@ -270,6 +318,11 @@ func (r *run) packages(read func() (*inventory.Result, error)) error {
 		return nil
 	}
 	if r.d.Findings, err = r.c.Query(r.ctx, inv.Packages); err != nil {
+		if r.d.Command == "scan" {
+			r.d.Findings = nil
+			r.incomplete("known vulnerabilities of packages: osv.dev did not answer: " + err.Error())
+			return nil
+		}
 		return fmt.Errorf("osv.dev did not answer completely, no result: %w", err)
 	}
 	if len(r.d.Findings) > 0 {
@@ -316,10 +369,7 @@ func pull(ctx context.Context, c *osv.Client, args []string, dir string, maxFile
 		if err != nil {
 			return exitError, err
 		}
-		for _, l := range strings.Split(string(b), "\n") {
-			l, _, _ = strings.Cut(l, "#")
-			ids = append(ids, strings.Fields(l)...)
-		}
+		ids = append(ids, signatures.Entries(string(b))...)
 	}
 	if len(ids) == 0 {
 		return exitError, errors.New("pull needs at least one id")

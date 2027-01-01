@@ -5,21 +5,75 @@ Finds **code that misses a known security fix**, above all copied source code th
 Projects often carry a copy of zlib, expat, libwebp, cJSON or `requests` in their own tree. No lock file names that copy, so most dependency scanners do not see it, and it stays old. stalecopy takes the fix commit of a CVE and looks for places where the old code is still there and the fix is not.
 
 ```console
-$ stalecopy pull CVE-2022-37434
-$ stalecopy tree libgit2-1.5.0
+$ docker run --rm -v "${PWD}:/src:ro" dphphuc/stalecopy:0.3.0
 MISSING_FIX  CVE-2022-37434     deps/zlib/inflate.c:767
               1 of 1 hunks without the fix, 0 fixed, 0 changed by others; patch CVE-2022-37434__madler_zlib__eff308af425b.patch
 ```
 
 One static program for Linux, Windows and macOS. No dependencies. It only reads, and never runs anything from the tree it scans.
 
-## Use
+## Run it with Docker
+
+Go to the folder you want to check, then run **one line**. It is the same on Linux, macOS, WSL and in Windows PowerShell:
+
+```bash
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0
+```
+
+In the old Windows command prompt (cmd.exe) write `%cd%` instead of `${PWD}`.
+
+What to expect:
+
+- **There is no port and no web page.** It is a command: it prints the report and ends. In Docker Desktop the container is gone afterwards, that is normal.
+- Your folder is mounted read only (`:ro`). Nothing in it is changed or uploaded. Package names and versions go to osv.dev, file contents do not.
+- The first run downloads about 110 small fix commits from github.com. The volume `stalecopy-sigs` keeps them, so later runs are fast.
+- Exit code: `0` nothing found, `1` something found, `2` a part could not be checked. Show it with `echo $?` (bash) or `echo $LASTEXITCODE` (PowerShell).
+
+| I want to | Put this after the image name |
+|---|---|
+| check everything (the default) | `scan` |
+| only copied source code | `tree` |
+| only packages: npm, Python, .NET, Java, Go ... | `deps` |
+| only nginx and HAProxy files | `config` |
+| only model files, MCP servers, AI settings | `ai` |
+| a JSON report | `scan -format json > report.json` |
+| a report for GitHub code scanning | `scan -format sarif > report.sarif` |
+| never fail a build | `scan -fail-on never` |
+| see all options | `help` |
+
+More ways to run it:
+
+```bash
+# No network at all: download the fixes once, then cut the network.
+docker run --rm -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0 pull
+docker run --rm --network none -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0 tree
+
+# As strict as possible: no rights, no writable file system.
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.3.0
+
+# Compose, after cloning this repository. SRC is the folder to check.
+SRC=/path/to/project docker compose run --rm scan
+
+# Build the image yourself and run the same tests as the release.
+docker build -t stalecopy:dev . && scripts/test-image.sh stalecopy:dev
+```
+
+PowerShell for the Compose line: `$env:SRC="C:/work/project"; docker compose run --rm scan`
+
+### Versions
+
+Images have the full version as their only tag, for example `0.3.0`. There is no `latest`, so you always know what you run. [CHANGELOG.md](CHANGELOG.md) says what each version changes. Docker Hub keeps the **newest 3 versions**; older programs stay on the GitHub releases page. To update, change the number; to remove everything: `docker volume rm stalecopy-sigs` and `docker image rm dphphuc/stalecopy:0.3.0`.
+
+No image is pushed before [`scripts/test-image.sh`](scripts/test-image.sh) passes, and the pushed image is pulled and tested again.
+
+## Run it without Docker
+
+Take the program for your system from the releases page, compare it with `SHA256SUMS`, or build it with Go:
 
 ```bash
 go install github.com/Phuc1/stalecopy/cmd/stalecopy@latest
-
-stalecopy pull @signatures/watchlist.txt   # fix commits of often copied libraries
-stalecopy scan  path/to/project            # the four checks below in one report
+stalecopy scan path/to/project
 ```
 
 | Command | Looks at | Network |
@@ -46,9 +100,9 @@ HIGH    edge-origin-open  shop.example.com
 
 It works only after a DNS record proves that the domain is yours. It sends about six ordinary requests and no attack strings. Run it from a network that is not on the allow list of the origin. Before you test more than this, read [Cloudflare's rules](https://developers.cloudflare.com/fundamentals/reference/scans-penetration/).
 
-You can put your own patch in `signatures/`, for example `MYBUG-1__fix.patch` from `git format-patch -1`. That answers "which of our repositories still have this bug?".
+### Your own fixes
 
-Docker Desktop: see the first lines of `compose.yaml`. `tree` runs without network, as an unprivileged user, with the source mounted read only.
+Put a patch from `git format-patch -1` into a folder, for example `fixes/MYBUG-1__fix.patch`, and run `stalecopy tree -sigs fixes path/to/project`. That answers "which of our repositories still have this bug?". `stalecopy pull -sigs fixes CVE-2022-37434` adds the fix commit of a CVE. With `-sigs` the built-in list is not used.
 
 GitHub Actions:
 

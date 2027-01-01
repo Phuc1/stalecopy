@@ -17,7 +17,7 @@ Result on 1 January 2027, 12 fix commits, 11 vulnerabilities:
 
 On the same day a scan of qtbase, which carries the newest PCRE2, reported two fixes as missing. PCRE2 had rewritten these places after the fix, so even the original project was reported. 49 cases were too few to show this.
 
-`scripts/calibrate.sh` now compares every fix in `signatures/watchlist.txt` with the newest code of its own project and refuses a fix that is reported there. It removed 2 of 59. CI runs it every Monday. Patches that you add yourself or take from OSV are not calibrated: check a hit against the newest upstream code first.
+`scripts/calibrate.sh` now compares every fix in `signatures/watchlist.txt` with the newest code of its own project and refuses a fix that is reported there. It removed 2 of 59 at first. Since 0.3.0 it also checks the other direction: the code just before the fix must be reported. Of 76 new fixes 7 were reported by their own project or could not be used, and 5 more were blind; one of the old list was blind too. 112 are left. CI runs it every Monday. Patches that you add yourself or take from OSV are not calibrated: check a hit against the newest upstream code first.
 
 ## A finding is not a vulnerability: one worked example
 

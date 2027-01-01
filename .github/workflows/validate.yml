@@ -42,8 +42,7 @@ jobs:
       - run: go build -o "$RUNNER_TEMP/stalecopy" ./cmd/stalecopy
       - name: pull the watch list
         run: |
-          "$RUNNER_TEMP/stalecopy" pull -sigs "$RUNNER_TEMP/sigs" @signatures/watchlist.txt
-          ls -l "$RUNNER_TEMP/sigs"
+          "$RUNNER_TEMP/stalecopy" pull
       - name: deps finds a known old package
         run: |
           set -euo pipefail
@@ -65,9 +64,9 @@ jobs:
           printf 'server {\n  listen 443 ssl;\n  ssl_protocols TLSv1 TLSv1.2;\n}\n' > "$p/site.conf"
           cp internal/aicheck/testdata/bad4.pkl "$p/model.pkl"
           code=0
-          "$sc" scan -sigs "$RUNNER_TEMP/sigs" "$p" | tee "$out" || code=$?
+          "$sc" scan "$p" | tee "$out" || code=$?
           test "$code" = 1
           for w in CVE-2025-55315 CVE-2021-44228 CVE-2019-10744 dotnet-end-of-support nginx-old-tls ai-pickle-runs-code; do
             grep -q "$w" "$out" || { echo "missing: $w"; exit 1; }
           done
-          "$sc" scan -fail-on never -sigs "$RUNNER_TEMP/sigs" -format sarif "$p" | jq -e '.runs[0].results | length > 5'
+          "$sc" scan -fail-on never -format sarif "$p" | jq -e '.runs[0].results | length > 5'

@@ -393,6 +393,20 @@ func (v *Vuln) Commits() []Commit {
 
 var pinRe = regexp.MustCompile(`^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})@([0-9a-f]{40})$`)
 
+func fileName(id string, k Commit) string {
+	return fmt.Sprintf("%s__%s_%s__%.12s.patch", strings.ReplaceAll(id, ":", "-"), k.Owner, k.Repo, k.SHA)
+}
+
+// PinnedName is the file that Pull writes for ID=owner/repo@commit.
+func PinnedName(arg string) (string, bool) {
+	id, pin, _ := strings.Cut(arg, "=")
+	m := pinRe.FindStringSubmatch(pin)
+	if m == nil {
+		return "", false
+	}
+	return fileName(id, Commit{m[1], m[2], m[3]}), true
+}
+
 // Pull stores the fix commits of one vulnerability as patch files. The form
 // ID=owner/repo@commit names the commit directly and does not ask OSV.
 func (c *Client) Pull(ctx context.Context, arg, dir string, limit int) (files, warn []string, err error) {
@@ -415,7 +429,7 @@ func (c *Client) Pull(ctx context.Context, arg, dir string, limit int) (files, w
 		return nil, nil, fmt.Errorf("%s: the OSV record names no GitHub fix commit; use %s=owner/repo@commit", id, id)
 	}
 	for _, k := range cs {
-		name := fmt.Sprintf("%s__%s_%s__%.12s.patch", strings.ReplaceAll(id, ":", "-"), k.Owner, k.Repo, k.SHA)
+		name := fileName(id, k)
 		b, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/%s/%s/commit/%s.patch", c.GitHub, k.Owner, k.Repo, k.SHA), nil)
 		if err != nil {
 			warn = append(warn, err.Error())
@@ -425,7 +439,12 @@ func (c *Client) Pull(ctx context.Context, arg, dir string, limit int) (files, w
 			warn = append(warn, fmt.Sprintf("%s: %d files changed, not used (a release or merge commit?)", name, n))
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+		// A file that exists must be complete, also after an interrupted run.
+		tmp := filepath.Join(dir, name+".part")
+		if err := os.WriteFile(tmp, b, 0o644); err != nil {
+			return files, warn, err
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 			return files, warn, err
 		}
 		files = append(files, name)

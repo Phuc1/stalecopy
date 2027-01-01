@@ -1,35 +1,44 @@
-# Docker Desktop:
-#   docker compose run --rm pull                     download the patches once
-#   SRC=C:/work/project docker compose run --rm scan  everything for one folder
-#   SRC=C:/work/project docker compose run --rm tree  scan a folder, no network
-#   SRC=C:/work/project docker compose run --rm deps  check lock files with osv.dev
+# Docker Desktop, Linux, macOS. No port: each service runs once and ends.
+#
+#   docker compose run --rm scan                        this folder
+#   SRC=/path/to/project docker compose run --rm scan   another folder (bash)
+#   $env:SRC="C:/work/project"; docker compose run --rm scan   (PowerShell)
+#
+# Services: scan (everything), tree (copied code, no network after "pull"),
+# deps (packages), config (nginx, HAProxy), ai (model files, MCP), pull.
 x-safe: &safe
-  image: ${IMAGE:-dphphuc/stalecopy:latest}
+  image: ${IMAGE:-dphphuc/stalecopy:0.3.0}
   build: .
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   mem_limit: 1g
   pids_limit: 256
+  volumes: ["sigs:/sigs", "${SRC:-.}:/src:ro"]
 
 services:
-  pull:
-    <<: *safe
-    command: [pull, -sigs, /sigs, "@/watchlist.txt"]
-    volumes: ["sigs:/sigs"]
   scan:
     <<: *safe
-    command: [scan, -sigs, /sigs, /src]
-    volumes: ["sigs:/sigs:ro", "${SRC:-.}:/src:ro"]
+    command: [scan]
   tree:
     <<: *safe
-    command: [tree, -sigs, /sigs, /src]
+    command: [tree]
     network_mode: none
-    volumes: ["sigs:/sigs:ro", "${SRC:-.}:/src:ro"]
   deps:
     <<: *safe
-    command: [deps, /src]
-    volumes: ["${SRC:-.}:/src:ro"]
+    command: [deps]
+  config:
+    <<: *safe
+    command: [config]
+    network_mode: none
+  ai:
+    <<: *safe
+    command: [ai]
+    network_mode: none
+  pull:
+    <<: *safe
+    command: [pull]
 
 volumes:
   sigs:
+    name: stalecopy-sigs

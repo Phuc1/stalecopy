@@ -1,6 +1,10 @@
 name: release
-# Push a tag such as v0.1.0, or publish a release with a new tag on GitHub. Docker Hub needs the repository variable
-# DOCKERHUB_USERNAME and the secret DOCKERHUB_TOKEN (scope: read and write).
+# Publish a release with a new tag such as v0.3.0 on GitHub, or push the tag.
+# Docker Hub needs the variable DOCKERHUB_USERNAME and the secret DOCKERHUB_TOKEN
+# (Read, Write, Delete; without Delete old versions stay and a warning is shown).
+#
+# Order: checks, programs, image build, image test, and only then the push.
+# Images get one tag, the full version. There is no "latest".
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -19,6 +23,17 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache: false}
+      - name: The version is the same everywhere and described in CHANGELOG.md
+        run: |
+          set -euo pipefail
+          v=${GITHUB_REF_NAME#v}
+          grep -qF "dphphuc/stalecopy:$v}" compose.yaml
+          grep -qF "dphphuc/stalecopy:$v" README.md
+          if grep -oE 'dphphuc/stalecopy:[0-9][0-9.]*[0-9]' README.md | grep -vxF "dphphuc/stalecopy:$v"; then
+            echo "README.md names another version"; exit 1
+          fi
+          awk -v v="$v" '/^## /{p=($2==v)} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
       - run: go vet ./... && go test ./...
       - run: |
           set -euo pipefail
@@ -33,7 +48,7 @@ jobs:
           cd dist && sha256sum stalecopy_* > SHA256SUMS && cat SHA256SUMS
       - run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
           gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,6 +65,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image for this machine
+        run: docker buildx build --load --build-arg VERSION="$GITHUB_REF_NAME" -t stalecopy:candidate .
+      - name: Test it. A failure here stops the release before anything is pushed.
+        run: scripts/test-image.sh stalecopy:candidate "$GITHUB_REF_NAME"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
@@ -60,7 +79,7 @@ jobs:
           images: ${{ vars.DOCKERHUB_USERNAME }}/stalecopy
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+          flavor: latest=false
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: push
         with:
@@ -80,3 +99,12 @@ jobs:
         env:
           IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/stalecopy
           DIGEST: ${{ steps.push.outputs.digest }}
+      - name: Test what people will download
+        env: {IMAGE: "${{ vars.DOCKERHUB_USERNAME }}/stalecopy@${{ steps.push.outputs.digest }}"}
+        run: docker pull -q "$IMAGE" && scripts/test-image.sh "$IMAGE" "$GITHUB_REF_NAME"
+      - name: Keep the newest 3 versions
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: scripts/retention.sh "$DOCKERHUB_USERNAME/stalecopy" "${GITHUB_REF_NAME#v}" --delete
