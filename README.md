@@ -225,6 +225,7 @@ Exit code 0: nothing found. 1: something found. 2: error, the answer is not comp
 ## Limits
 
 - **A finding is not yet a vulnerability.** The code may be unused or not compiled. Check that it can be reached before you report anything.
+- **The built-in list is not complete.** On 1 January 2027 osv.dev knew 58 more vulnerabilities of the libraries in the list, most of them in libexpat, and for many it names no fix commit. Each one needs a person who finds the commit. This is the easiest way to help.
 - If a project rewrites a place after the fix, an up to date copy can be reported as `MISSING_FIX`. The built-in list is checked for this every week, your own patches are not.
 - Lines are compared after comments and white space are removed. Renamed variables or a different line wrap end in `REVIEW` or in nothing.
 - Very small fixes with no distinctive line around them cannot be searched for. They are named under `NOT CHECKED`.

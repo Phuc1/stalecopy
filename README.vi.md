@@ -133,6 +133,8 @@ MISSING_FIX  CVE-2022-37434     deps/zlib/inflate.c:767
 | Danh sách có sẵn | Mỗi tuần một job hỏi osv.dev xem còn thiếu bản vá nào; người đọc từng commit, thử hai chiều, rồi đưa vào bản phát hành sau |
 | Lỗi chưa ai biết | Không bao giờ. Việc đó cần fuzzing, đọc mã và pentest |
 
+**Danh sách chưa đầy đủ.** Ngày 1/1/2027, osv.dev biết thêm 58 lỗ hổng của các thư viện trong danh sách, phần lớn là libexpat, và nhiều mục không ghi commit vá. Cần người tìm đúng commit; đây là cách đóng góp dễ nhất.
+
 ## Máy yếu có chạy nổi không? Có cần API AI không?
 
 Chạy nổi, và không cần. Công cụ chỉ so chữ, bên trong không có mô hình AI. Đo ngày 1/1/2027 với 112 bản vá, một nhân CPU:
