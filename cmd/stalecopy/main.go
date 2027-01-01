@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,13 +22,14 @@ import (
 	"github.com/Phuc1/stalecopy/internal/match"
 	"github.com/Phuc1/stalecopy/internal/osv"
 	"github.com/Phuc1/stalecopy/internal/report"
+	"github.com/Phuc1/stalecopy/internal/respond"
 	"github.com/Phuc1/stalecopy/signatures"
 )
 
 var version = "dev"
 
 const usage = `stalecopy finds code that misses a known security fix, and settings that open a hole.
-It only reads.
+It only reads. The one exception is quarantine, and it asks first.
 
   stalecopy scan  [PATH]                    everything below for one folder: tree, deps, config, ai
   stalecopy tree  [-sigs DIR] [PATH]        find copied source code without a known fix
@@ -39,12 +41,25 @@ It only reads.
   stalecopy host  [-root DIR]               check the operating system packages and .NET runtimes
   stalecopy edge  [-origin IP] [-token T] DOMAIN
                                             check your own domain behind Cloudflare (needs a DNS record as proof)
+
+  Was somebody already in? These look for traces of an attack:
+  stalecopy hunt  [PATH]                    web shells, disguised or changed programs, encrypted files,
+                                            strange jobs, a Kubernetes export (kubectl get ... -o json)
+  stalecopy baseline -o FILE [PATH]         remember the clean state of a folder
+  stalecopy compare  -to CLEAN [PATH]       show every difference to a baseline file or a clean folder
+  stalecopy logs  [-cdn cloudflare] FILE... stolen passwords, sprays, mass reading (IIS, nginx, Apache,
+                                            Cloudflare JSON lines, Entra sign-in CSV)
+  stalecopy quarantine -case DIR REPORT     move files of a JSON report away, asks for each one
+  stalecopy restore    -case DIR N|all      put them back
   stalecopy version
 
 Options come before the path. Common: -format text|json|sarif  -o FILE  -fail-on missing|review|never
 The fix commits are downloaded once. Folder: $STALECOPY_CACHE, or the cache folder of the user.
 Exit code: 0 nothing found, 1 something found, 2 error (the answer is not complete)
 `
+
+// stdin can be replaced in tests.
+var stdin io.Reader = os.Stdin
 
 const (
 	exitOK = iota
@@ -80,6 +95,12 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		all     = fl.Bool("all", false, "also list places that are already fixed")
 		failOn  = fl.String("fail-on", "missing", "exit 1 on 'missing', 'review' (also unsure copies) or 'never'")
 		origin  = fl.String("origin", "", "edge: IP address of your origin server")
+		to      = fl.String("to", "", "compare: baseline file or clean folder")
+		ignore  = fl.String("ignore", "", "baseline, compare: folders to leave out, separated by commas")
+		cdn     = fl.String("cdn", "", "logs: 'cloudflare' reports visitors that did not come through it")
+		caseDir = fl.String("case", "", "quarantine, restore: folder for the evidence")
+		yes     = fl.Bool("yes", false, "quarantine: do not ask for each file")
+		lang    = fl.String("lang", "en", "language of the steps after an attack: en or vi")
 		token   = fl.String("token", "", "edge: value of the proof record")
 		root    = fl.String("root", "/", "host: mounted file system to read")
 		maxFix  = fl.Int("max-files", 40, "pull: ignore commits that change more files than this")
@@ -91,7 +112,7 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK, nil
-	case "pull", "tree", "deps", "host", "scan", "config", "ai", "edge":
+	case "pull", "tree", "deps", "host", "scan", "config", "ai", "edge", "hunt", "baseline", "compare", "logs", "quarantine", "restore":
 	default:
 		fmt.Fprint(stderr, usage)
 		return exitError, fmt.Errorf("unknown command %q", cmd)
@@ -133,8 +154,25 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		return pull(ctx, c, fl.Args(), *sigs, *maxFix, stderr)
 	}
 
+	switch cmd {
+	case "quarantine":
+		return quarantine(fl.Args(), *caseDir, *yes, stdin, stdout)
+	case "restore":
+		if fl.NArg() != 1 || *caseDir == "" {
+			return exitError, errors.New("restore needs -case DIR and a number or 'all'")
+		}
+		if err := respond.Restore(*caseDir, fl.Arg(0), stdout, report.Clean); err != nil {
+			return exitError, err
+		}
+		return exitOK, nil
+	}
 	target := "."
 	switch {
+	case cmd == "logs":
+		if fl.NArg() == 0 {
+			return exitError, errors.New("logs needs at least one file, after the options")
+		}
+		target = fl.Arg(0)
 	case cmd == "host":
 		target = *root
 		if fl.NArg() > 0 {
@@ -158,6 +196,16 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		return exitError, fmt.Errorf("%s is not a folder", target)
 	}
 
+	if cmd == "hunt" || cmd == "compare" {
+		// quarantine needs to find the files again from any folder.
+		if abs, err := filepath.Abs(target); err == nil {
+			target = abs
+		}
+	}
+	skip := strings.Split(*ignore, ",")
+	if cmd == "baseline" {
+		return makeBaseline(target, *outFile, skip, stdout)
+	}
 	d := &report.Doc{Tool: "stalecopy", Version: version, Command: cmd, Target: target}
 	rn := &run{ctx: ctx, c: c, d: d, failOn: *failOn}
 	var steps []func() error
@@ -189,6 +237,12 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		steps = append(steps, ai)
 	case "scan":
 		steps = append(steps, tree, deps, conf, ai)
+	case "hunt":
+		steps = append(steps, func() error { return rn.hunt(target) })
+	case "compare":
+		steps = append(steps, func() error { return rn.compare(*to, target, skip) })
+	case "logs":
+		steps = append(steps, func() error { return rn.logs(fl.Args(), *cdn) })
 	case "host":
 		steps = append(steps, func() error {
 			return rn.packages(func() (*inventory.Result, error) { return inventory.Host(target) })
@@ -230,6 +284,7 @@ func realMain(ctx context.Context, args []string, stdout, stderr io.Writer, c *o
 		err = report.SARIF(w, d)
 	default:
 		report.Text(w, d, *all)
+		respond.Plan(w, d.Issues, *lang)
 	}
 	if f != nil {
 		err = errors.Join(err, f.Close())

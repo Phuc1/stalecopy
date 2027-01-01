@@ -33,6 +33,22 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/stalecopy" ./cmd/stalecopy
           "$RUNNER_TEMP/stalecopy" host -fail-on never | tail -n 12
+      - name: Signed programs of this system are not reported as changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) dirs=("C:/Program Files/dotnet" "C:/Program Files/Git" "C:/Program Files/PowerShell");;
+            Linux) dirs=(/usr/share/dotnet /etc);;
+            *) dirs=(/usr/local);;
+          esac
+          for d in "${dirs[@]}"; do
+            [ -d "$d" ] || continue
+            "$RUNNER_TEMP/stalecopy" hunt -fail-on never "$d" > hunt.txt
+            echo "== $d"; grep -E '^(HIGH|MEDIUM|LOW)' hunt.txt | awk '{print $1, $2}' | sort | uniq -c || true
+            grep 'looked at' hunt.txt
+            if grep hunt-signature-broken hunt.txt; then exit 1; fi
+          done
       - name: Find an old copy, fix it as the report says, scan again
         shell: bash
         run: scripts/test-program.sh "$RUNNER_TEMP/stalecopy"

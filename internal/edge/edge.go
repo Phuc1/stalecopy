@@ -150,6 +150,9 @@ func (c *Checker) owned(ctx context.Context, domain, token string) error {
 	return errors.New("no proof that this domain is yours, nothing was sent to it.\n" + Proof(domain, token))
 }
 
+// Cloudflare returns the addresses that Cloudflare publishes.
+func (c *Checker) Cloudflare(ctx context.Context) ([]netip.Prefix, error) { return c.ranges(ctx) }
+
 func (c *Checker) ranges(ctx context.Context) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, u := range rangeURLs {

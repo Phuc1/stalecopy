@@ -60,6 +60,9 @@ else
 fi
 check "config" 1 'nginx-old-tls' run --network none -v "$work/conf:/src:ro" "$image" config
 check "ai" 1 'ai-trust-remote-code' run --network none -v "$work/ai:/src:ro" "$image" ai
+mkdir -p "$work/web/Upload"
+printf 'not a page: Request["c"] ProcessStartInfo\n' > "$work/web/Upload/x.aspx"
+check "hunt" 1 'hunt-web-shell' run --network none -v "$work/web:/src:ro" "$image" hunt
 check "JSON" 0 '"rule": "nginx-old-tls"' run --network none -v "$work/conf:/src:ro" "$image" config -format json -fail-on never
 check "no network and no patches is an error" 2 'no fix commit could be downloaded' \
   run --network none --tmpfs /sigs:uid=65532 -v "$work/old:/src:ro" "$image" tree

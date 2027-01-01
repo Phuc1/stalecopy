@@ -1,6 +1,6 @@
 # stalecopy
 
-**Finds old, unpatched code inside your project, tells you which fix is missing, and how to apply it.**
+**Finds old, unpatched code inside your project and tells you how to fix it. After an attack, it looks for what the attacker left behind and which passwords are in wrong hands.**
 
 [Tiếng Việt](README.vi.md) · [How it works](docs/HOW-IT-WORKS.md) · [Measured results](docs/VALIDATION.md) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
@@ -20,11 +20,13 @@ You give it **a folder with source code or a published program**. It reads the f
 | lock files and programs: npm, yarn, pnpm, Python, .NET, Maven, Gradle, jar, Go, Rust, PHP, Ruby | packages with a known vulnerability, and .NET versions without support | .NET 8.0.20 has CVE-2025-55315 |
 | nginx and HAProxy files | settings that open a hole | the client can forge its own address |
 | model files, MCP files, AI servers | files that run code when loaded, servers without a fixed version | `ai-pickle-runs-code model.pkl` |
+| a web server, a disk or a Kubernetes export after an attack (`hunt`) | web shells, disguised or changed programs, encrypted files, strange jobs | `hunt-signature-broken bin/System.Helper.dll` |
+| access and sign-in logs (`logs`) | stolen passwords and mass reading, which a firewall lets through | `logs-password-known` |
 | your own domain behind Cloudflare (separate command) | a way around the firewall | the origin server answers directly |
 
 **Who is it for?** Developers and small teams who want to know what to update. Companies that ask "which of our 200 repositories still has this bug?". People who send upstream fixes to open source projects.
 
-**What it is not.** It is not a pentest tool: it attacks nothing and contains no exploits. It does not find unknown bugs. It does not change your files: it prints the fix, you decide. No finding does not mean secure.
+**What it is not.** It is not a pentest tool: it attacks nothing and contains no exploits. It does not find unknown bugs. It does not change your files: it prints the fix, you decide. Only `quarantine` moves files, and it asks for each one. No finding does not mean secure.
 
 ## Run it: choose your system
 
@@ -36,13 +38,13 @@ With Docker Desktop, in **PowerShell**:
 
 ```powershell
 cd C:\work\my-project
-docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0
 ```
 
 Without Docker:
 
 ```powershell
-Invoke-WebRequest https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_windows_amd64.exe -OutFile stalecopy.exe
+Invoke-WebRequest https://github.com/Phuc1/stalecopy/releases/download/v0.5.0/stalecopy_windows_amd64.exe -OutFile stalecopy.exe
 (Get-FileHash .\stalecopy.exe).Hash      # compare with SHA256SUMS on the release page
 .\stalecopy.exe scan C:\work\my-project
 echo $LASTEXITCODE
@@ -56,13 +58,13 @@ With Docker Desktop, in **Terminal**:
 
 ```bash
 cd ~/my-project
-docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0
 ```
 
 Without Docker (Apple silicon; for Intel write `amd64`):
 
 ```bash
-curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_darwin_arm64
+curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.5.0/stalecopy_darwin_arm64
 shasum -a 256 stalecopy      # compare with SHA256SUMS on the release page
 chmod +x stalecopy
 ./stalecopy scan ~/my-project ; echo "exit code $?"
@@ -76,13 +78,13 @@ With Docker:
 
 ```bash
 cd ~/my-project
-docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
+docker run --rm -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0
 ```
 
 Without Docker (for ARM write `arm64`):
 
 ```bash
-curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.4.0/stalecopy_linux_amd64
+curl -fL -o stalecopy https://github.com/Phuc1/stalecopy/releases/download/v0.5.0/stalecopy_linux_amd64
 sha256sum stalecopy          # compare with SHA256SUMS on the release page
 chmod +x stalecopy
 ./stalecopy scan ~/my-project ; echo "exit code $?"
@@ -102,6 +104,10 @@ Put one of these after the image name or after the program name:
 | `ai` | model files, MCP servers, AI servers | none |
 | `host` | packages of the computer: Debian, Ubuntu, Alpine, Rocky, AlmaLinux, and .NET runtimes | osv.dev |
 | `edge` | your own domain behind Cloudflare | your site |
+| `hunt` | traces of an attack in a folder, a mounted disk or a Kubernetes export | none |
+| `baseline`, `compare` | remember a clean folder, show every difference later | none |
+| `logs` | stolen passwords and mass reading in log files | none, with `-cdn cloudflare` their address list |
+| `quarantine`, `restore` | move a found file away after your yes, put it back | none |
 | `pull` | only download the fixes, for computers without network | github.com |
 
 Useful options: `-format json`, `-format sarif`, `-o FILE`, `-fail-on never`. They come before the path. `help` shows all.
@@ -123,6 +129,45 @@ MISSING_FIX  CVE-2022-37434     deps/zlib/inflate.c:767
 This was tried on real old copies: zlib inside libgit2 1.5.0 and cJSON inside civetweb.
 
 **A finding is not proof of an attack.** The code may be unused. Before you report something to another project, check that it is compiled and that an attacker can reach it.
+
+## Attacked, or not sure? Start here
+
+Modern attackers hide: a program inside a library with a Microsoft name, a page that is encrypted and unpacks itself in memory, a valid password instead of a hole. **stalecopy does not try to decode hidden code.** It asks questions that hiding does not answer:
+
+| Hiding place | Question | Command |
+|---|---|---|
+| code inside a signed DLL or EXE | does the content still fit its own signature? | `hunt` |
+| `svchost.exe`, `WmiPrvSE.exe` with a false name | does it lie where Windows keeps it? | `hunt` |
+| packed or encrypted web page | why does it unpack and run something, and why is it in an upload folder? | `hunt` |
+| changed Linux library, `ld.so.preload` | does it equal the file that the package installed? | `hunt` |
+| anything unknown | **was it there when the folder was clean?** | `baseline`, `compare` |
+| Kubernetes: new admin rights, a pod that owns the node | who is allowed to do everything? | `hunt` on an export |
+| encrypted documents | do many files no longer begin like their type? | `hunt` |
+| a stolen but correct password | does this account suddenly come from six countries, or read 500 records an hour? | `logs` |
+
+```bash
+# 1. Look. On the server itself, or better: with its disk mounted on a clean computer.
+stalecopy hunt -format json -o report.json /var/www
+stalecopy hunt /var/www                       # the same for people, with the steps to take (-lang vi: Vietnamese)
+
+# 2. Compare with the release that you deployed. This finds what no rule knows.
+stalecopy compare -to ./clean-release -ignore Upload,logs /var/www
+
+# 3. Read the logs: IIS, nginx, Apache, Cloudflare (JSON lines), Microsoft Entra sign-ins (CSV)
+stalecopy logs -cdn cloudflare access.log InteractiveSignIns.csv
+
+# 4. Act. It asks for each file, keeps a copy with time and hash, and can put it back.
+stalecopy quarantine -case ../evidence report.json
+stalecopy restore    -case ../evidence 1
+
+# Kubernetes
+kubectl get pods,ds,deploy,sts,cronjobs,clusterrolebindings,rolebindings,mutatingwebhookconfigurations -A -o json > k8s.json
+stalecopy hunt k8s.json
+```
+
+With Docker the folder is read only, so `hunt`, `compare` and `logs` work, `quarantine` needs the program itself: `docker run --rm -v "${PWD}:/src:ro" dphphuc/stalecopy:0.5.0 hunt`
+
+**Why did the firewall not stop it?** Because a login with a real password is a correct login. A WAF judges one request, and each one was allowed. What helps: a second factor that cannot be phished, sign-in only from known devices, sessions bound to the device, and limits for what one account may read. `logs` finds the behaviour afterwards; the protection belongs into the login and the program. More: [docs/ATTACKED.md](docs/ATTACKED.md).
 
 ## What about new vulnerabilities?
 
@@ -156,18 +201,18 @@ Check the answer yourself, and do not upload code that your company does not all
 
 ```bash
 # No network at all: download the fixes once, then cut the network.
-docker run --rm -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0 pull
-docker run --rm --network none -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0 tree
+docker run --rm -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0 pull
+docker run --rm --network none -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0 tree
 
 # As strict as possible: no rights, no writable file system.
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.4.0
+  -v "${PWD}:/src:ro" -v stalecopy-sigs:/sigs dphphuc/stalecopy:0.5.0
 
 # Compose, after cloning this repository. SRC is the folder to check.
 SRC=/path/to/project docker compose run --rm scan
 
 # With Go, or as an own image with the tests of the release.
-go install github.com/Phuc1/stalecopy/cmd/stalecopy@v0.4.0
+go install github.com/Phuc1/stalecopy/cmd/stalecopy@v0.5.0
 docker build -t stalecopy:dev . && scripts/test-image.sh stalecopy:dev
 ```
 
@@ -203,7 +248,7 @@ GitHub Actions:
 
 Images have the full version as their only tag. There is no `latest`, so you always know what you run. Docker Hub keeps the **newest 3 versions**; older programs stay on the GitHub releases page. No image is pushed before [`scripts/test-image.sh`](scripts/test-image.sh) passes, and the pushed image is pulled and tested again. The programs are tested on Linux, Windows and macOS.
 
-Remove everything: `docker volume rm stalecopy-sigs` and `docker image rm dphphuc/stalecopy:0.4.0`.
+Remove everything: `docker volume rm stalecopy-sigs` and `docker image rm dphphuc/stalecopy:0.5.0`.
 
 ## Verdicts
 
@@ -234,6 +279,9 @@ Exit code 0: nothing found. 1: something found. 2: error, the answer is not comp
 - `ai` looks for known tricks. **No finding does not make a model file safe**: a pickle can hide a call in ways that no list of names covers. Prefer safetensors.
 - `config` reads files one by one. Values from `include`, Lua, a template engine or an ingress controller are not followed.
 - `edge` sees only what your network sees, and only the address that you give. It cannot prove that no other way to the origin exists.
+- **`hunt` without a finding does not mean clean.** It does not see code that lives only in memory, drivers and firmware, NTFS alternate streams, or a new trick in a place with no rule. It checks that a signature fits the file, not who signed it. The comparison with package files works on Debian and Ubuntu only. It does not replace an EDR or incident responders.
+- `compare` is only as good as the clean state. Make the baseline from the release, not from a server that may already be taken, and keep it on another machine.
+- `logs` finds patterns with fixed limits. A slow, careful attacker stays below them.
 - .NET Framework 4.x is patched by Windows Update and is not checked.
 - Measured results, also the weak points: [docs/VALIDATION.md](docs/VALIDATION.md).
 

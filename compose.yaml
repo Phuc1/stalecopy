@@ -7,7 +7,7 @@
 # Services: scan (everything), tree (copied code, no network after "pull"),
 # deps (packages), config (nginx, HAProxy), ai (model files, MCP), pull.
 x-safe: &safe
-  image: ${IMAGE:-dphphuc/stalecopy:0.4.0}
+  image: ${IMAGE:-dphphuc/stalecopy:0.5.0}
   build: .
   read_only: true
   cap_drop: [ALL]

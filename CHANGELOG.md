@@ -2,6 +2,14 @@
 
 Every version names what changed. Images carry the full version as their only tag; Docker Hub keeps the newest 3.
 
+## 0.5.0 (2027-01-01)
+
+- After an attack: `hunt` looks for web shells, disguised programs, libraries that were changed after signing, changed Debian and Ubuntu files, strange jobs, encrypted documents and dangerous objects in a Kubernetes export. It does not need to decode hidden code.
+- `baseline` and `compare` show every difference to a clean state, also of things that no rule knows.
+- `logs` finds password sprays, passwords in wrong hands, tokens for everybody, records read one by one and visitors around the CDN. It reads IIS, nginx, Apache, Cloudflare JSON lines and Microsoft Entra sign-ins.
+- `quarantine` moves a found file away after a yes for each file, `restore` puts it back.
+- The report lists what to do, in order, in English or Vietnamese (`-lang vi`).
+
 ## 0.4.0 (2027-01-01)
 
 - The report says how to fix: the link to the fix commit and the `git apply` command for your folder.

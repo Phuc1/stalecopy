@@ -27,6 +27,7 @@ type Doc struct {
 	Issues      []issue.Issue  `json:"issues,omitempty"`
 	Configs     int            `json:"config_files_checked,omitempty"`
 	Models      int            `json:"model_files_opened,omitempty"`
+	Files       int            `json:"files_or_lines_read,omitempty"`
 	Passed      []string       `json:"passed,omitempty"`
 	Scanned     int            `json:"files_scanned,omitempty"`
 	Signatures  int            `json:"signatures,omitempty"`
@@ -68,6 +69,9 @@ func howToFix(r match.Result) (link, cmd string) {
 	}
 	return link, "git apply" + dir + " --include=" + r.File + " fix.patch"
 }
+
+// Clean makes a name from an untrusted tree safe to print.
+func Clean(s string) string { return clean(s) }
 
 // Text prints a table for people.
 func Text(w io.Writer, d *Doc, all bool) {
@@ -152,6 +156,15 @@ func Text(w io.Writer, d *Doc, all bool) {
 	}
 	if in("ai", "scan") {
 		fmt.Fprintf(w, "%d model file(s) opened. This is a filter for known tricks, not a proof that a model is safe.\n", d.Models)
+	}
+	if in("hunt", "compare") {
+		fmt.Fprintf(w, "%d file(s) looked at.\n", d.Files)
+	}
+	if in("hunt") {
+		fmt.Fprintln(w, "No finding does not mean clean: code only in memory, unknown tricks and real accounts in wrong hands leave nothing here. Compare with a clean copy (compare) and read the logs (logs).")
+	}
+	if in("logs") {
+		fmt.Fprintf(w, "%d log line(s) read.\n", d.Files)
 	}
 	if infos > 0 {
 		fmt.Fprintf(w, "%d note(s) hidden, show them with -all.\n", infos)

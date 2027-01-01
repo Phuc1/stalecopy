@@ -229,3 +229,55 @@ func TestListIsPinned(t *testing.T) {
 		t.Errorf("only %d entries", len(seen))
 	}
 }
+
+func TestAttackCommands(t *testing.T) {
+	d := t.TempDir()
+	web, rep, kept := filepath.Join(d, "web"), filepath.Join(d, "r.json"), filepath.Join(d, "case")
+	page := filepath.Join(web, "Upload", "x.aspx")
+	if err := os.MkdirAll(filepath.Dir(page), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(web, "home.html"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(want int, in string, args ...string) string {
+		t.Helper()
+		old := stdin
+		stdin = strings.NewReader(in)
+		defer func() { stdin = old }()
+		var o, e bytes.Buffer
+		code, err := realMain(context.Background(), args, &o, &e, osv.New())
+		if code != want {
+			t.Fatalf("%v: exit %d, want %d (%v)\n%s%s", args, code, want, err, o.String(), e.String())
+		}
+		return o.String()
+	}
+	run(exitOK, "", "hunt", web)
+	run(exitError, "", "baseline", web)
+	run(exitOK, "", "baseline", "-o", filepath.Join(d, "clean.json"), web)
+	run(exitOK, "", "compare", "-to", filepath.Join(d, "clean.json"), web)
+	run(exitError, "", "compare", web)
+	if err := os.WriteFile(page, []byte(`not a page: Request["c"] ProcessStartInfo`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := run(exitFound, "", "compare", "-to", filepath.Join(d, "clean.json"), web); !strings.Contains(s, "changed-new-file") {
+		t.Error(s)
+	}
+	if s := run(exitFound, "", "hunt", "-lang", "vi", web); !strings.Contains(s, "hunt-web-shell") || !strings.Contains(s, "VIỆC CẦN LÀM") {
+		t.Error(s)
+	}
+	run(exitFound, "", "hunt", "-format", "json", "-o", rep, web)
+	run(exitOK, "n\n", "quarantine", "-case", kept, rep)
+	if _, err := os.Stat(page); err != nil {
+		t.Fatal("moved without a yes")
+	}
+	run(exitOK, "y\n", "quarantine", "-case", kept, rep)
+	if _, err := os.Stat(page); err == nil {
+		t.Fatal("still there")
+	}
+	run(exitOK, "", "hunt", web)
+	run(exitOK, "", "restore", "-case", kept, "all")
+	run(exitFound, "", "hunt", web)
+	run(exitError, "", "quarantine", rep)
+	run(exitError, "", "logs")
+}

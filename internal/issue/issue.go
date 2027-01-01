@@ -39,6 +39,8 @@ type Issue struct {
 	Line     int      `json:"line,omitempty"`
 	Message  string   `json:"message"`
 	Fix      string   `json:"fix"`
+	// SHA256 is set for a file that may be moved to quarantine.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // Sort puts the worst first.
