@@ -71,6 +71,27 @@ func copyFile(from, to string) error {
 	return errors.Join(err, out.Sync(), out.Close())
 }
 
+// resolve follows links and short names in the part of a path that exists, so
+// that two spellings of one folder are seen as the same.
+func resolve(p string) (string, error) {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for q := p; ; {
+		if r, err := filepath.EvalSymlinks(q); err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		up := filepath.Dir(q)
+		if up == q {
+			return p, nil
+		}
+		rest = filepath.Join(filepath.Base(q), rest)
+		q = up
+	}
+}
+
 // Quarantine asks for each file of a report. target is the folder that was
 // scanned; paths in the report are below it.
 func Quarantine(target, dir string, is []issue.Issue, yes bool, in io.Reader, out io.Writer, clean func(string) string) (moved int, err error) {
@@ -81,7 +102,7 @@ func Quarantine(target, dir string, is []issue.Issue, yes bool, in io.Reader, ou
 	if target, err = filepath.Abs(target); err != nil {
 		return 0, err
 	}
-	if dir, err = filepath.Abs(dir); err != nil {
+	if dir, err = resolve(dir); err != nil {
 		return 0, err
 	}
 	if r, err := filepath.Rel(target, dir); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {

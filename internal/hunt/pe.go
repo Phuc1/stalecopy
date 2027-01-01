@@ -75,7 +75,7 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 		return
 	}
 	if state == Unsigned && !strings.Contains(full, "/windows/") && claimsMicrosoft(f, size) {
-		h.addFile("hunt-microsoft-without-signature", issue.Low, rel, 0, "says that it comes from Microsoft but carries no signature. Some real files are like this, they are signed in a catalog", programFix)
+h.unsigned = append(h.unsigned, rel)
 		return
 	}
 	for _, s := range x.Sections {

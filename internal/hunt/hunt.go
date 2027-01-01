@@ -43,6 +43,8 @@ type hunter struct {
 	// Pages in upload folders, and per upload folder: pages, other files.
 	maybe []late
 	near  map[string][2]int
+	// Files that name Microsoft as their maker and have no signature.
+	unsigned []string
 }
 
 func (h *hunter) add(rule string, s issue.Severity, file string, line int, msg, fix string) {
@@ -146,6 +148,9 @@ func Tree(root string) (*Result, error) {
 	}
 	h.enc.report(h)
 	h.uploads()
+	if n := len(h.unsigned); n > 0 {
+		h.add("hunt-microsoft-without-signature", issue.Low, h.unsigned[0], 0, plural(n, "program")+" named Microsoft as maker but without a signature, this is the first. Many real files are like this: they are signed in a catalog, or built by a Linux distribution", "compare with the original: stalecopy compare -to CLEAN, or PowerShell Get-AuthenticodeSignature")
+	}
 	h.linux()
 	issue.Sort(h.r.Issues)
 	return h.r, nil

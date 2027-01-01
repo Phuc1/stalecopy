@@ -103,6 +103,17 @@ func TestQuarantineRefuses(t *testing.T) {
 	if _, err := Quarantine(root, filepath.Join(root, "case"), is, true, nil2(), &out, same); err == nil {
 		t.Error("the case folder may not lie inside")
 	}
+	if runtime.GOOS != "windows" { // the same folder under another name
+		other := filepath.Join(t.TempDir(), "other")
+		if err := os.Symlink(root, other); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range [][2]string{{root, filepath.Join(other, "new", "case")}, {other, filepath.Join(root, "case")}} {
+			if _, err := Quarantine(x[0], x[1], is, true, nil2(), &out, same); err == nil {
+				t.Error("the case folder lies inside, seen through a link", x)
+			}
+		}
+	}
 }
 
 func nil2() *strings.Reader { return strings.NewReader("") }
