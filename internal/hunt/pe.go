@@ -74,7 +74,7 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 		h.addFile("hunt-program-in-open-folder", issue.Medium, rel, 0, where+", without a signature", programFix)
 		return
 	}
-	if state == Unsigned && !strings.Contains(full, "/windows/") && claimsMicrosoft(f, size) {
+	if state == Unsigned && !strings.Contains(full, "/windows/") && claimsMicrosoft(x) {
 		h.mu.Lock()
 		h.unsigned = append(h.unsigned, rel)
 		h.mu.Unlock()
@@ -95,12 +95,14 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 	}
 }
 
-func claimsMicrosoft(f *os.File, size int64) bool {
-	if size > 32<<20 {
+// claimsMicrosoft reads the version information, which lies in the resources.
+func claimsMicrosoft(x *pe.File) bool {
+	r := x.Section(".rsrc")
+	if r == nil || r.Size > 32<<20 {
 		return false
 	}
-	b := make([]byte, size)
-	if _, err := f.ReadAt(b, 0); err != nil && !errors.Is(err, io.EOF) {
+	b, err := r.Data()
+	if err != nil {
 		return false
 	}
 	wide := func(s string) []byte {

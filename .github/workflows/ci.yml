@@ -61,7 +61,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "hunt ended with $LASTEXITCODE" }
             $ours = @((Get-Content r.json -Raw | ConvertFrom-Json).issues | Where-Object rule -eq 'hunt-signature-broken' | ForEach-Object { $_.file })
             $all = @(Get-ChildItem $d -Recurse -File -Include *.exe, *.dll)
-            $theirs = @($all | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -eq 'HashMismatch' } | ForEach-Object { [IO.Path]::GetRelativePath($d, $_.FullName).Replace('\', '/') })
+            $theirs = @($all | Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -eq 'HashMismatch' } | ForEach-Object { [IO.Path]::GetRelativePath($d, $_.FullName).Replace('\', '/') })
             Write-Output "$d : $($all.Count) programs, changed after signing: ours [$($ours -join ', ')], Windows [$($theirs -join ', ')]"
             if ((($ours | Sort-Object) -join '|') -ne (($theirs | Sort-Object) -join '|')) { $bad = 1 }
           }
