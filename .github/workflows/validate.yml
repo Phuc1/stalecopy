@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["internal/match/**", "internal/patch/**", "docs/*.tsv", "scripts/validate.sh", ".github/workflows/validate.yml"]
+    paths: ["internal/match/**", "internal/patch/**", "internal/osv/**", "signatures/**", "docs/*.tsv", "scripts/validate.sh", ".github/workflows/validate.yml"]
   schedule:
     - cron: "23 1 * * 1"
 
