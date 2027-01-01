@@ -58,7 +58,7 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 		return
 	}
 	if err != nil {
-		h.r.Skipped = append(h.r.Skipped, rel+": signature not readable: "+err.Error())
+		h.skip(rel + ": signature not readable: " + err.Error())
 	}
 	where := ""
 	switch {
@@ -75,7 +75,12 @@ func (h *hunter) pe(f *os.File, rel, full, ext string, size int64, hidden bool) 
 		return
 	}
 	if state == Unsigned && !strings.Contains(full, "/windows/") && claimsMicrosoft(f, size) {
-h.unsigned = append(h.unsigned, rel)
+		h.mu.Lock()
+		h.unsigned = append(h.unsigned, rel)
+		h.mu.Unlock()
+		return
+	}
+	if state != Unsigned {
 		return
 	}
 	for _, s := range x.Sections {
@@ -83,7 +88,7 @@ h.unsigned = append(h.unsigned, rel)
 		if s.Characteristics&exec == 0 || s.Size < 16<<10 || s.Size > 64<<20 {
 			continue
 		}
-		if d, err := s.Data(); err == nil && Entropy(d) > 7.4 && state == Unsigned {
+		if d, err := s.Data(); err == nil && Entropy(d) > 7.4 {
 			h.addFile("hunt-packed-program", issue.Medium, rel, 0, "its code is packed or encrypted and it has no signature", programFix)
 			return
 		}

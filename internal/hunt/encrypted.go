@@ -74,6 +74,12 @@ func limit(n int) float64 {
 const encFix = "disconnect this machine from the network now and do not switch it off. Keep one encrypted file and the note. Restore from a backup that was not reachable from here, after the way in is closed"
 
 func (e *encrypted) report(h *hunter) {
+	sort.Strings(e.lostFiles)
+	for _, m := range []map[string][]string{e.suffix, e.notes} {
+		for _, l := range m {
+			sort.Strings(l)
+		}
+	}
 	if e.lost >= 5 && e.lost*5 >= e.known || e.lost >= 50 {
 		h.add("hunt-files-encrypted", issue.High, path.Dir(e.lostFiles[0]), 0, fmt.Sprintf("%d of %d documents and pictures no longer begin like their type and look random, for example %s", e.lost, e.known, e.lostFiles[0]), encFix)
 	}

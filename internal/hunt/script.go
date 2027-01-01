@@ -62,21 +62,29 @@ const shellFix = "copy it and its times as evidence, then move it out of the web
 
 // script judges one server page.
 func (h *hunter) script(rel, lang, s string, hidden bool) {
-	code := comments.ReplaceAllString(s, "")
-	empty := len(strings.Fields(code)) < 8 // index.php that only stops directory listing
+	low := strings.ToLower(s)
+	has := func(ws ...string) bool {
+		for _, w := range ws {
+			if strings.Contains(low, w) {
+				return true
+			}
+		}
+		return false
+	}
 	sh, ok := shapes[lang]
 	found := false
+	var hide []int
 	flag := func(at int, msg string) {
 		found = true
 		h.addFile("hunt-web-shell", issue.High, rel, lineOf(s, at), msg, shellFix)
 	}
 	if ok {
-		if sh.direct != nil {
+		if sh.direct != nil && has("$_get", "$_post", "$_request", "$_cookie", "$_files", "php://input", "getallheaders") {
 			if m := sh.direct.FindStringIndex(s); m != nil {
 				flag(m[0], "runs what a visitor sends: "+short(s[m[0]:m[1]]))
 			}
 		}
-		if lang == "php" && !found {
+		if lang == "php" && !found && has("`") {
 			for _, m := range backtick.FindAllStringIndex(s, -1) {
 				line := s[strings.LastIndexByte(s[:m[0]], '\n')+1 : m[0]]
 				if !strings.Contains(line, "//") && !strings.Contains(line, "*") && !strings.Contains(line, "#") {
@@ -96,7 +104,10 @@ func (h *hunter) script(rel, lang, s string, hidden bool) {
 				flag(m[0], "runs any SQL statement that a visitor sends")
 			}
 		}
-		if m := sh.hidden.FindStringIndex(s); m != nil && !found {
+		if lang != "php" || has("base64_decode", "gz", "str_rot13", "strrev", "hex2bin", "uudecode", "openssl_decrypt") {
+			hide = sh.hidden.FindStringIndex(s)
+		}
+		if m := hide; m != nil && !found {
 			if lang == "php" || longText(s) != nil {
 				flag(m[0], "unpacks hidden code and runs it ("+short(s[m[0]:m[1]])+"). The content was not decoded, the loader alone is the sign")
 			}
@@ -105,9 +116,12 @@ func (h *hunter) script(rel, lang, s string, hidden bool) {
 	if found {
 		return
 	}
-	if m := uploadDir.FindStringIndex("/" + rel); m != nil && !empty {
+	if m := uploadDir.FindStringIndex("/" + rel); m != nil && len(strings.Fields(comments.ReplaceAllString(s, ""))) >= 8 { // less: an index.php that only stops the directory listing
+
 		if lang == "php" && partOfApp.MatchString(s) {
+			h.mu.Lock()
 			h.maybe = append(h.maybe, late{rel, ("/" + rel)[1:m[1]]})
+			h.mu.Unlock()
 			return
 		}
 		h.addFile("hunt-script-in-upload", issue.High, rel, 0, "server code in a folder for uploads or pictures: whoever can upload can run code here", "forbid running scripts in this folder, then find out how the file came here")

@@ -64,7 +64,7 @@ type object struct {
 func (h *hunter) kube(rel string, b []byte) {
 	var o object
 	if err := json.Unmarshal(b, &o); err != nil {
-		h.r.Skipped = append(h.r.Skipped, rel+": not readable as a Kubernetes export")
+		h.skip(rel + ": not readable as a Kubernetes export")
 		return
 	}
 	if len(o.Items) == 0 {

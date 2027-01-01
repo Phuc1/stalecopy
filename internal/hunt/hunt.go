@@ -18,7 +18,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Phuc1/stalecopy/internal/issue"
 )
@@ -36,6 +39,7 @@ const (
 )
 
 type hunter struct {
+	mu   sync.Mutex // guards everything below that changes
 	r    *Result
 	root string
 	abs  string // cleaned absolute path, for rules about system folders
@@ -47,17 +51,29 @@ type hunter struct {
 	unsigned []string
 }
 
+func (h *hunter) put(i issue.Issue) {
+	h.mu.Lock()
+	h.r.Issues = append(h.r.Issues, i)
+	h.mu.Unlock()
+}
+
+func (h *hunter) skip(s string) {
+	h.mu.Lock()
+	h.r.Skipped = append(h.r.Skipped, s)
+	h.mu.Unlock()
+}
+
 func (h *hunter) add(rule string, s issue.Severity, file string, line int, msg, fix string) {
-	h.r.Issues = append(h.r.Issues, issue.Issue{Rule: rule, Severity: s, File: file, Line: line, Message: msg, Fix: fix})
+	h.put(issue.Issue{Rule: rule, Severity: s, File: file, Line: line, Message: msg, Fix: fix})
 }
 
 // addFile reports a file that the user may move to quarantine.
 func (h *hunter) addFile(rule string, s issue.Severity, file string, line int, msg, fix string) {
-	h.add(rule, s, file, line, msg, fix)
 	sum, err := HashFile(filepath.Join(h.root, filepath.FromSlash(file)))
-	if err == nil {
-		h.r.Issues[len(h.r.Issues)-1].SHA256 = sum
+	if err != nil {
+		sum = ""
 	}
+	h.put(issue.Issue{Rule: rule, Severity: s, File: file, Line: line, Message: msg, Fix: fix, SHA256: sum})
 }
 
 // HashFile returns the SHA-256 of a file.
@@ -106,6 +122,21 @@ func Tree(root string) (*Result, error) {
 		return nil, err
 	}
 	h.abs = strings.ToLower(filepath.ToSlash(abs))
+	type job struct {
+		p, rel string
+		in     fs.FileInfo
+	}
+	jobs := make(chan job, 64)
+	var wg sync.WaitGroup
+	for range max(2, runtime.GOMAXPROCS(0)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				h.file(j.p, j.rel, j.in)
+			}
+		}()
+	}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, e := filepath.Rel(h.root, p)
 		if e != nil {
@@ -116,7 +147,7 @@ func Tree(root string) (*Result, error) {
 			if p == root {
 				return err
 			}
-			h.r.Skipped = append(h.r.Skipped, rel+": cannot read")
+			h.skip(rel + ": cannot read")
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -140,12 +171,16 @@ func Tree(root string) (*Result, error) {
 			return nil
 		}
 		h.r.Files++
-		h.file(p, rel, in)
+		jobs <- job{p, rel, in}
 		return nil
 	})
+	close(jobs)
+	wg.Wait()
 	if err != nil {
 		return nil, err
 	}
+	sort.Strings(h.r.Skipped)
+	sort.Strings(h.unsigned)
 	h.enc.report(h)
 	h.uploads()
 	if n := len(h.unsigned); n > 0 {
@@ -177,13 +212,14 @@ func (h *hunter) file(p, rel string, in fs.FileInfo) {
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		h.r.Skipped = append(h.r.Skipped, rel+": cannot read")
+		h.skip(rel + ": cannot read")
 		return
 	}
 	defer f.Close()
 	head := make([]byte, headSize)
 	n, _ := io.ReadFull(f, head)
 	head = head[:n]
+	h.mu.Lock()
 	if m := uploadDir.FindStringIndex("/" + rel); m != nil {
 		c := h.near[("/" + rel)[1:m[1]]]
 		if scriptExt[ext] != "" {
@@ -194,6 +230,7 @@ func (h *hunter) file(p, rel string, in fs.FileInfo) {
 		h.near[("/" + rel)[1:m[1]]] = c
 	}
 	h.enc.see(rel, name, ext, head, in.Size())
+	h.mu.Unlock()
 	if n < 4 {
 		return
 	}
@@ -215,12 +252,12 @@ func (h *hunter) file(p, rel string, in fs.FileInfo) {
 		return
 	}
 	if in.Size() > maxText && !kube {
-		h.r.Skipped = append(h.r.Skipped, rel+": script larger than 8 MB")
+		h.skip(rel + ": script larger than 8 MB")
 		return
 	}
 	b, err := io.ReadAll(io.MultiReader(bytes.NewReader(head), io.LimitReader(f, 512<<20)))
 	if err != nil {
-		h.r.Skipped = append(h.r.Skipped, rel+": cannot read")
+		h.skip(rel + ": cannot read")
 		return
 	}
 	switch {

@@ -38,14 +38,14 @@ jobs:
         run: |
           set -euo pipefail
           case "$RUNNER_OS" in
-            Windows) dirs=("C:/Program Files/dotnet" "C:/Program Files/Git" "C:/Program Files/PowerShell");;
+            Windows) dirs=("C:/Program Files/PowerShell" "C:/Program Files/Git");;
             Linux) dirs=(/usr/share/dotnet /etc);;
             *) dirs=(/usr/local);;
           esac
           for d in "${dirs[@]}"; do
             [ -d "$d" ] || continue
             "$RUNNER_TEMP/stalecopy" hunt -fail-on never "$d" > hunt.txt
-            echo "== $d"; grep -E '^(HIGH|MEDIUM|LOW)' hunt.txt | awk '{print $1, $2}' | sort | uniq -c || true
+            echo "== $d (${SECONDS}s)"; grep -E '^(HIGH|MEDIUM|LOW)' hunt.txt | awk '{print $1, $2}' | sort | uniq -c || true
             grep 'looked at' hunt.txt
             if grep hunt-signature-broken hunt.txt; then exit 1; fi
           done

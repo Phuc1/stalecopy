@@ -80,7 +80,7 @@ func (h *hunter) linux() {
 	sums, _ := filepath.Glob(filepath.Join(h.root, "var/lib/dpkg/info/*.md5sums"))
 	if len(sums) == 0 {
 		if _, err := os.Stat(filepath.Join(h.root, "etc/os-release")); err == nil {
-			h.r.Skipped = append(h.r.Skipped, "whether system files were changed: only Debian and Ubuntu are supported. On RPM systems run: rpm -Va")
+			h.skip("whether system files were changed: only Debian and Ubuntu are supported. On RPM systems run: rpm -Va")
 		}
 		return
 	}
