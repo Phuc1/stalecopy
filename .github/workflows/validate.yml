@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["internal/match/**", "internal/patch/**", "internal/osv/**", "signatures/**", "docs/*.tsv", "scripts/validate.sh", ".github/workflows/validate.yml"]
+    paths: ["internal/match/**", "internal/patch/**", "internal/osv/**", "signatures/**", "docs/*.tsv", "scripts/*.sh", ".github/workflows/validate.yml"]
   schedule:
     - cron: "23 1 * * 1"
 
@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache: false}
       - run: scripts/validate.sh "$RUNNER_TEMP/work" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - run: scripts/calibrate.sh "$RUNNER_TEMP/cal" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
